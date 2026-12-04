@@ -6,9 +6,10 @@ menuconfig SAFE_DATA
 	bool "Safe data containers (CRC-protected variables)"
 	select CRC
 	help
-	  Generic facility for protecting variables and data structures with an
-	  integrity tag (CRC), an optional redundant shadow copy, and a mutex,
-	  so that data integrity is guaranteed by construction.
+	  A generic facility. It protects variables and data structures with an
+	  integrity tag (CRC), an optional shadow copy, and a mutex (the
+	  container lock). As a result, the design guarantees data integrity by
+	  construction.
 
 if SAFE_DATA
 
@@ -16,40 +17,41 @@ choice SAFE_DATA_INTEGRITY_LEVEL
 	prompt "Integrity level preset"
 	default SAFE_DATA_LEVEL_BASIC
 	help
-	  Convenience presets that imply a coherent set of the individual
-	  options below. Every implied option can still be overridden
-	  individually.
+	  Each preset implies a coherent set of the individual options below.
+	  You can override each implied option individually.
 
 config SAFE_DATA_LEVEL_BASIC
 	bool "Basic - detection only"
 	help
-	  CRC detection with the configured fault reaction. No redundancy,
-	  no diagnostics beyond the return codes.
+	  CRC detection with the configured fault reaction. This level has no
+	  shadow copy. The return codes are the only diagnostics.
 
 config SAFE_DATA_LEVEL_ENHANCED
 	bool "Enhanced - detection + recovery + observability"
 	imply SAFE_DATA_REDUNDANT
 	imply SAFE_DATA_STATS
 	help
-	  Adds the redundant shadow copy (single-fault recovery and RMW
-	  rollback) and the fault/recovery statistics interface, so that a
-	  health monitor can observe every integrity event.
+	  This level adds the shadow copy (recovery from a single fault, and
+	  RMW rollback). It also adds the statistics interface for faults and
+	  recoveries. Thus a health monitor can observe every integrity event.
 
 config SAFE_DATA_LEVEL_STRICT
-	bool "Strict - enhanced + self-test, checked writes, reduced API surface"
+	bool "Strict - enhanced + self-test, verified writes, reduced API surface"
 	imply SAFE_DATA_REDUNDANT
 	imply SAFE_DATA_STATS
 	imply SAFE_DATA_SELFTEST
 	imply SAFE_DATA_SELFTEST_BOOT
 	imply SAFE_DATA_WRITE_CHECKS_OLD
 	help
-	  Everything from Enhanced, plus: startup self-test of the integrity
-	  mechanism itself (known-answer + detect/recover round trip),
-	  verify-before-overwrite so corruption can never be silently masked
-	  by a write, and a reduced API surface for certified builds - the
-	  unchecked SAFE_COMMIT and the GNU-extension SAFE_SECTION macro
-	  default to disabled (see SAFE_DATA_ALLOW_UNCHECKED_COMMIT and
-	  SAFE_DATA_GNU_EXTENSIONS).
+	  This level gives all of Enhanced, and also these items:
+	  - A startup self-test of the integrity mechanism itself (known-answer
+	    test and a detect/recover round trip).
+	  - Verification before each overwrite. Thus a write can never hide
+	    corruption silently.
+	  - A reduced API surface for certified builds. The unchecked
+	    SAFE_COMMIT and the GNU-extension SAFE_SECTION macro are disabled
+	    by default (see SAFE_DATA_ALLOW_UNCHECKED_COMMIT and
+	    SAFE_DATA_GNU_EXTENSIONS).
 
 endchoice
 
@@ -57,22 +59,25 @@ choice SAFE_DATA_CRC
 	prompt "Integrity tag algorithm"
 	default SAFE_DATA_CRC32_IEEE
 	help
-	  Algorithm used to compute the integrity tag over the payload.
+	  The algorithm that computes the integrity tag over the payload.
 
 config SAFE_DATA_CRC32_IEEE
 	bool "CRC-32 IEEE"
 	help
-	  Strongest of the offered options; 4 bytes of tag per container.
+	  The strongest of the available options. The tag uses 4 bytes per
+	  container.
 
 config SAFE_DATA_CRC16_CCITT
 	bool "CRC-16 CCITT"
 	help
-	  Smaller tag computation; suitable for small payloads.
+	  The tag computation is smaller. This option is good for small
+	  payloads.
 
 config SAFE_DATA_CRC8_CCITT
 	bool "CRC-8 CCITT"
 	help
-	  Cheapest option; weakest detection. Small payloads only.
+	  The cheapest option, with the weakest detection. Use this option
+	  only for small payloads.
 
 endchoice
 
@@ -80,113 +85,120 @@ config SAFE_DATA_LOCKING
 	bool "Embed a mutex in each container"
 	default y
 	help
-	  Embed a k_mutex in every safe container and serialise all accesses with
-	  it (read-modify-write, read, write). Disable this to drop the mutex and
-	  its locking overhead when a container is only ever accessed from a
-	  single context (e.g. one thread, or read-only after init). With locking
-	  disabled the caller is responsible for any required mutual exclusion.
+	  Puts a k_mutex (the container lock) in every safe container. The
+	  lock serializes all accesses (read-modify-write, read, write). If
+	  only a single context uses a container (for example one thread, or
+	  read-only access after initialization), you can disable this option.
+	  This removes the mutex and its locking overhead. With locking
+	  disabled, the caller is responsible for all necessary mutual
+	  exclusion.
 
 config SAFE_DATA_REDUNDANT
-	bool "Keep a redundant inverted shadow copy"
+	bool "Keep an inverted shadow copy"
 	help
-	  Store a bitwise-inverted shadow copy of every payload. This doubles the
-	  payload RAM cost but lets safe_data_verify() detect a wider class of
-	  faults and recover the payload (or a corrupted integrity tag) from the
-	  good copy instead of only trapping.
+	  Keeps a bitwise-inverted shadow copy of every payload. This doubles
+	  the RAM cost of the payload. But safe_data_verify() can then detect
+	  more types of faults. It can also recover the payload (or a
+	  corrupted integrity tag) from the good copy and not only trap.
 
 config SAFE_DATA_LOCK_TIMEOUT_MS
-	int "Lock acquisition timeout in milliseconds (0 = wait forever)"
+	int "Lock timeout in milliseconds (0 = wait forever)"
 	default 0
 	depends on SAFE_DATA_LOCKING
 	help
-	  Upper bound on how long any safe-data operation may block waiting
-	  for a container's mutex. On expiry the operation fails with
-	  -ETIMEDOUT (counted in the statistics and reported to the fault
-	  handler as a lock-timeout event) instead of blocking forever.
-	  Bounded blocking is required to give safety-relevant accesses a
-	  bounded worst-case execution time. 0 keeps the legacy wait-forever
-	  behaviour.
+	  The maximum time that a safe-data operation can block while it
+	  waits to take the container lock. If this time expires, the
+	  operation fails with -ETIMEDOUT and does not block forever. The
+	  statistics count this failure, and the fault handler gets it as a
+	  lock-timeout event. Safety-relevant accesses must block only for a
+	  limited time, to get a limited worst-case execution time. 0 keeps
+	  the legacy behavior: wait forever.
 
 config SAFE_DATA_STATS
 	bool "Fault and recovery statistics"
 	help
-	  Count every integrity event (recovered-from-tag, recovered-from-
-	  shadow, unrecoverable, lock timeout, overwritten-corrupt, clamped
-	  mutator return) in a global statistics block readable via
-	  safe_data_stats_get(). This is the observability interface a
-	  health monitor / diagnostic layer hooks into; without it,
-	  recovered faults are visible only in the log.
+	  Counts every integrity event in a global statistics block. The
+	  events are: recovered-from-tag, recovered-from-shadow,
+	  unrecoverable, lock timeout, overwritten-corrupt, and clamped
+	  mutator return. You read the block with safe_data_stats_get(). This
+	  is the observability interface for a health monitor or a diagnostic
+	  layer. Without this option, only the log shows recovered faults.
 
 config SAFE_DATA_WRITE_CHECKS_OLD
-	bool "Verify the old contents before overwriting (observe-only)"
+	bool "Verify the old payload before an overwrite (observe-only)"
 	help
-	  safe_data_write() normally replaces the payload without looking at
-	  it, which silently destroys the evidence of any pre-existing
-	  corruption. With this option the old contents are verified first;
-	  the result does NOT change the write's outcome, but a detected
-	  corruption is counted in the statistics and reported to the
-	  registered fault handler as an overwritten-corrupt event, so
-	  diagnostic coverage is preserved.
+	  Usually, safe_data_write() replaces the payload and does not look
+	  at it. Thus the write silently destroys the evidence of corruption
+	  that occurred before. With this option, the write verifies the old
+	  payload first. The result does NOT change the outcome of the write.
+	  But the statistics count a detected corruption, and the registered
+	  fault handler gets it as an overwritten-corrupt event. Thus the
+	  diagnostic coverage stays the same.
 
 config SAFE_DATA_SELFTEST
 	bool "Integrity-mechanism self-test"
 	help
-	  Provide safe_data_selftest(): a known-answer test of the CRC
-	  backend plus a seal/corrupt/detect(/recover) round trip on a
-	  scratch container. Detects a broken integrity mechanism (e.g. a
-	  corrupted CRC table) - the diagnostic that diagnoses the
-	  diagnostic.
+	  Gives safe_data_selftest(): a known-answer test of the CRC backend,
+	  and a seal/corrupt/detect(/recover) round trip on a scratch
+	  container. The self-test detects an integrity mechanism that does
+	  not operate correctly (for example a corrupted CRC table). It is
+	  the diagnostic for the diagnostic.
 
 config SAFE_DATA_SELFTEST_BOOT
 	bool "Run the self-test automatically at boot"
 	depends on SAFE_DATA_SELFTEST
 	help
-	  Run safe_data_selftest() from a SYS_INIT hook (POST_KERNEL). A
-	  failure logs and panics: if the integrity mechanism itself is
-	  broken, no protected data can be trusted. The result is also
-	  queryable via safe_data_selftest_result().
+	  Runs safe_data_selftest() from a SYS_INIT hook (POST_KERNEL). If the
+	  self-test fails, the system logs the failure and panics. If the
+	  integrity mechanism itself does not operate correctly, no protected
+	  data is trustworthy. You can also read the result with
+	  safe_data_selftest_result().
 
 config SAFE_DATA_ALLOW_UNCHECKED_COMMIT
 	bool "Allow SAFE_COMMIT / safe_data_commit() (reseal without verify)"
 	default y if !SAFE_DATA_LEVEL_STRICT
 	help
-	  safe_data_commit() re-tags whatever is currently in memory without
-	  any verification - a deliberate escape hatch for audited low-level
-	  paths, but also a one-call defeat of the integrity guarantee.
-	  Disable to remove it from the API surface entirely (uses fail to
-	  compile). Defaults off at the Strict level.
+	  safe_data_commit() reseals the current memory contents and does no
+	  verification. It is an intentional bypass for audited low-level
+	  paths. But one call to it also defeats the integrity guarantee.
+	  Disable this option to remove the function from the API surface
+	  fully (calls to it then fail to compile). At the Strict level, this
+	  option is disabled by default.
 
 config SAFE_DATA_GNU_EXTENSIONS
 	bool "Allow the SAFE_SECTION scoped-block macro (GNU C extensions)"
 	default y if !SAFE_DATA_LEVEL_STRICT
 	help
-	  SAFE_SECTION() relies on GNU C statement expressions and
-	  __typeof__, and hides control flow in a for-loop - convenient, but
-	  outside the strict C standard subset and outside MISRA-friendly
-	  style. Disable to remove it from the API surface (the callback-
-	  based SAFE_UPDATE provides the same guarantee in standard C).
-	  Defaults off at the Strict level.
+	  SAFE_SECTION() uses GNU C statement expressions and __typeof__, and
+	  hides control flow in a for-loop. This is easy to use, but it is
+	  outside the strict C standard subset and outside a MISRA-friendly
+	  style. Disable this option to remove the macro from the API surface.
+	  The callback-based SAFE_UPDATE gives the same guarantee in standard
+	  C. At the Strict level, this option is disabled by default.
 
 choice SAFE_DATA_FAULT_ACTION
 	prompt "Action on unrecoverable integrity fault"
 	default SAFE_DATA_FAULT_RETURN
 	help
-	  What to do when corruption is detected and cannot be recovered.
+	  The reaction to corruption that the library detects but cannot
+	  recover.
 
 config SAFE_DATA_FAULT_RETURN
 	bool "Return an error (-EILSEQ)"
 	help
-	  Let the caller inspect the return code and decide how to react.
+	  The caller examines the return code and decides how to react.
 
 config SAFE_DATA_FAULT_HANDLER
 	bool "Call safe_data_fault_handler()"
 	help
-	  Invoke the user-overridable weak handler, then return -EILSEQ.
+	  Calls the weak handler (the user can override it), then returns
+	  -EILSEQ.
 
 config SAFE_DATA_FAULT_PANIC
 	bool "Panic (k_panic)"
 	help
-	  Immediately halt via k_panic(). Mirrors the original prototype.
+	  Stops immediately with k_panic(). This is the behavior of the
+	  original prototype.
 
 endchoice
 

@@ -12,7 +12,7 @@ Test case → requirement mapping
 Covered requirements
 ====================
 
-Requirements with at least one test case linked to them.
+Requirements that have at least one linked test case.
 
 .. needtable::
    :filter: type == "requirement" and verifies_back
@@ -22,7 +22,7 @@ Requirements with at least one test case linked to them.
 Coverage gaps
 =============
 
-Requirements not yet covered by any test case.
+Requirements that no test case covers yet.
 
 .. needtable::
    :filter: type == "requirement" and not verifies_back
@@ -33,10 +33,11 @@ Implementation → requirement
 ============================
 
 API symbols (``impl`` needs from the *API Traceability*) and the requirements
-they satisfy (``@satisfies`` in ``include/safe_data/safe_data.h``). A
-requirement that constrains the whole API (argument validation, fault
-reaction, bounded locking, the ISR check, serialised access, the reduced API
-surface) is traced to each public symbol that contains the behaviour:
+that they satisfy (``@satisfies`` in ``include/safe_data/safe_data.h``). Some
+requirements constrain the whole API: argument verification, fault reaction,
+bounded locking, the ISR check, serialized access, and the reduced API
+surface. Each of these requirements is traced to each public symbol that
+contains the behavior:
 
 .. needtable::
    :types: impl

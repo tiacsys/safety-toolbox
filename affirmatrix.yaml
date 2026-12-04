@@ -1,11 +1,11 @@
 # affirmatrix configuration for the safety-toolbox evidence case.
 #
-# Invocation parameters only: where the case lineage lives, which checkout
-# is the implementation, and where the readers find this repository's
-# exports. Nothing here enters a hash. Relative paths resolve against this
-# file. The readers anchor every hash at a path relative to the named
-# repository. The configuration names no test run: a run is given as a
-# bundle on the command line.
+# This file holds only invocation parameters: the location of the case
+# lineage, the checkout that is the implementation, and the location of the
+# exports of this repository for the readers. No value here goes into a hash.
+# Relative paths resolve against this file. The readers anchor every hash at
+# a path relative to the named repository. The configuration names no test
+# run. A test run comes as a bundle on the command line.
 
 case: ./case
 
@@ -17,8 +17,8 @@ repositories:
 
 producer:
   repository: toolbox
-  # The clean documentation build of this checkout at the same commit
-  # (exports are reproducible; a build carrying a timestamp is refused).
+  # The clean documentation build of this checkout at the same commit. The
+  # exports are reproducible. affirmatrix refuses a build with a timestamp.
   requirements:
     export: ../bdoc-toolbox-r6/deploy/html/requirement-specification/needs.json
     types: [top_requirement, requirement]

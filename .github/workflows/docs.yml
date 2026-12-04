@@ -7,12 +7,12 @@
 # - Pull request: build and doc-check only.
 # - Push to main, or a manual run on main: build, doc-check, deploy.
 #
-# The test report is left out (-DSAFE_DATA_DOC_TEST_REPORT=OFF): it needs a
-# twister run, and CI does not run twister yet. The requirement and test
-# specifications, the API traceability, the traceability matrix and the two
-# Doxygen documents need no run.
+# The build leaves out the test report (-DSAFE_DATA_DOC_TEST_REPORT=OFF). The
+# test report needs a twister run, and CI does not run twister yet. The
+# requirement and test specifications, the API traceability, the traceability
+# matrix and the two Doxygen documents need no run.
 #
-# One-time repository setting: Settings > Pages > Source = "GitHub Actions".
+# One-time repository configuration: Settings > Pages > Source = "GitHub Actions".
 
 name: Documentation
 
@@ -30,8 +30,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Native \verifies and \satisfies need Doxygen >= 1.16. Ubuntu has older
-  # packages, so the job uses the official release binary, checked by hash.
+  # Native \verifies and \satisfies need Doxygen >= 1.16. The Ubuntu packages
+  # are older. Thus the job uses the official release binary and verifies its
+  # hash.
   DOXYGEN_VERSION: "1.16.1"
   DOXYGEN_SHA256: "a56f885d37e3aae08a99f638d17bbb381224c03a878d9e2dda4f9fa4baf1d8bd"
 
@@ -40,8 +41,8 @@ jobs:
     name: Build documentation
     runs-on: ubuntu-24.04
     steps:
-      # The west workspace is the job's work directory: this repository is
-      # the manifest at safety-toolbox/, west.yml adds zephyr/ and tools/zdocs/.
+      # The west workspace is the work directory of the job. This repository is
+      # the manifest at safety-toolbox/. west.yml adds zephyr/ and tools/zdocs/.
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,9 +87,9 @@ jobs:
           python --version
           west --version
 
-      # Zephyr is needed only as a CMake package (find_package(Zephyr
-      # COMPONENTS doc)): no toolchain, no SDK. A narrow, shallow update
-      # fetches only the two pinned projects at depth 1.
+      # The job needs Zephyr only as a CMake package (find_package(Zephyr
+      # COMPONENTS doc)). It needs no toolchain and no SDK. A narrow, shallow
+      # update fetches only the two pinned projects at depth 1.
       - name: Set up the west workspace
         run: |
           west init -l safety-toolbox
@@ -98,8 +99,8 @@ jobs:
       - name: Configure
         run: cmake -S safety-toolbox/doc -B build/doc -DSAFE_DATA_DOC_TEST_REPORT=OFF
 
-      # Stage two of the build is all-or-nothing, so the stage-one indexes
-      # of every document come first.
+      # Stage two of the build is all-or-nothing. Thus the build makes the
+      # stage-one indexes of all documents first.
       - name: Build the documents
         run: |
           cmake --build build/doc --target doc-index
@@ -109,9 +110,9 @@ jobs:
         run: cmake --build build/doc --target doc-check
 
       # The site root is the deploy/ level with only its html/ subtree (no
-      # Doxygen XML): zdocs' cross-document navigation in the Doxygen pages
-      # resolves its links against deploy/, as ../../html/<document>/. The
-      # landing page sits at the root, next to html/.
+      # Doxygen XML). The reason: in the Doxygen pages, the cross-document
+      # navigation of zdocs resolves its links against deploy/, as
+      # ../../html/<document>/. The landing page is at the root, next to html/.
       - name: Assemble the site
         run: |
           mkdir -p build/site

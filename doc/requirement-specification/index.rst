@@ -1,24 +1,26 @@
 Safe Data API — Requirement Specification
 ##########################################
 
-Software requirements for the Safe Data API (``CONFIG_SAFE_DATA``), a generic
-Zephyr facility for protecting variables and data structures with an integrity
-tag (CRC), an optional redundant inverted shadow copy, and a per-container
-mutex.
+This document gives the software requirements for the Safe Data API
+(``CONFIG_SAFE_DATA``). The Safe Data API is a generic Zephyr facility that
+protects variables and data structures. For each container, it uses an
+integrity tag (CRC), an optional inverted shadow copy, and a mutex (the
+container lock).
 
-The specification is structured in two tiers:
+The specification has two tiers:
 
 - **Top-level requirements** (``SD-TOP-…``) state the guarantees of the
-  safety function — what the API promises.
-- **Detailed requirements** (``SD-REQ-…``) refine exactly one top-level
-  requirement each (``refines`` relation) — how the promise is delivered.
+  safety function. They tell what the API promises.
+- **Detailed requirements** (``SD-REQ-…``): each one refines exactly one
+  top-level requirement (``refines`` relation). They tell how the API
+  delivers the promise.
 
 Every requirement is a `sphinx-needs <https://sphinx-needs.readthedocs.io>`_
-item with a stable ID. Test cases in the *Test Specification* link to the
-detailed requirements via their ``verifies`` relation; the *Test Report*
-links observed outcomes to the test cases. Together the documents form the
-traceability chain top-level requirement → detailed requirement → test case
-→ test result.
+item with a stable ID. The test cases in the *Test Specification* link to the
+detailed requirements through their ``verifies`` relation. The *Test Report*
+links the observed results to the test cases. Together, these documents make
+the traceability chain top-level requirement → detailed requirement → test
+case → test result.
 
 .. toctree::
    :maxdepth: 2
@@ -29,14 +31,16 @@ traceability chain top-level requirement → detailed requirement → test case
 Specification consistency
 =========================
 
-Detailed requirements not refining any top-level requirement (must be empty):
+Detailed requirements that refine no top-level requirement (this table must
+be empty):
 
 .. needtable::
    :filter: type == "requirement" and not refines
    :columns: id, title
    :style: table
 
-Top-level requirements without refinement (must be empty):
+Top-level requirements that no detailed requirement refines (this table must
+be empty):
 
 .. needtable::
    :filter: type == "top_requirement" and not refines_back

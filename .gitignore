@@ -1,4 +1,4 @@
-# Python bytecode (the docs build writes it next to the extensions)
+# Python bytecode (the documentation build writes it next to the extensions)
 __pycache__/
 *.pyc
 

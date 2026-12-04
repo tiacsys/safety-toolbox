@@ -1,27 +1,31 @@
 # Safe Data API
 
-Generic Zephyr facility for protecting a variable or data structure with an
-integrity tag (CRC), an optional redundant shadow copy, and a mutex — so that
-data integrity is guaranteed *by construction* rather than by remembering to
-call the right function at the right time.
+The Safe Data API is a generic Zephyr facility. It protects a variable or a
+data structure with an integrity tag (CRC), an optional shadow copy, and a
+mutex (the container lock). As a result, the design guarantees data integrity
+*by construction*. The integrity does not depend on a developer who must
+remember to call the correct function at the correct time.
 
-The repository is also a self-contained example of generated, auditable safety
-evidence. Its requirements, annotated tests and twister results are rendered
-into a requirement specification, a test specification, a test report and a
-traceability matrix (see `doc/README.md`). The published documentation (without
-the test report for now) is at <https://tiacsys.github.io/safety-toolbox/>.
+The repository is also a self-contained example of safety evidence that is
+generated and auditable. The build renders its requirements, annotated tests
+and twister results into four documents (see `doc/README.md`). These documents
+are a requirement specification, a test specification, a test report and a
+traceability matrix. The published documentation is at
+<https://tiacsys.github.io/safety-toolbox/>. At this time, it does not include
+the test report.
 
 ## Why
 
-In a safety-critical context, RAM and stored values can be corrupted by SEUs,
-stack overflow, rogue DMA, or plain bugs. A container bundles the data with an
-integrity tag and serialises every access so that:
+In a safety-critical context, SEUs, stack overflow, rogue DMA, or bugs can
+corrupt RAM and stored values. A container keeps the payload together with an
+integrity tag. It also serializes every access. As a result:
 
-* every mutation reseals the tag atomically (it can never go stale),
-* every read verifies before handing data out,
-* corruption is either **recovered** (redundant copy) or reported via a
-  **configurable** reaction (return error / handler / panic) — not always a
-  hard panic.
+* Every mutation reseals the tag atomically. The tag can never become stale.
+* Every read verifies the payload before it gives the data to the caller.
+* If the container finds corruption, it **recovers** the payload (from the
+  shadow copy) or reports the corruption through a **configurable** reaction.
+  The reaction is to return an error, to call a handler, or to panic. Thus the
+  reaction is not always a hard panic.
 
 ## Layout
 
@@ -59,7 +63,7 @@ void init(void)
 }
 ```
 
-### Read / write (copy semantics — nothing touches storage directly)
+### Read and write (copy semantics: no code touches the storage directly)
 
 ```c
 struct system_config local;
@@ -71,9 +75,10 @@ if (SAFE_READ(&cfg, &local) == 0) {       /* validated snapshot */
 
 ### Atomic read-modify-write (callback transaction)
 
-The lock is held across the whole transaction; the tag is resealed on success.
-If the mutator returns an error the change is **rolled back** (when the
-redundant shadow is enabled) and the error is propagated.
+`SAFE_UPDATE` holds the container lock for the full transaction. If the
+transaction is successful, `SAFE_UPDATE` reseals the tag. If the mutator
+returns an error, `SAFE_UPDATE` **rolls back** the change and returns the
+error. If the shadow copy is not enabled, no rollback occurs.
 
 ```c
 static int bump(void *payload, void *user)
@@ -87,11 +92,11 @@ int delta = 5;
 SAFE_UPDATE(&cfg, bump, &delta);
 ```
 
-### Scoped section (plain-C access, auto reseal + unlock)
+### Scoped section (plain-C access, automatic reseal and unlock)
 
-The ergonomic replacement for the original "checkout a pointer / remember to
-update" idea — but the lock is held for the whole block and the tag is resealed
-automatically at the end.
+`SAFE_SECTION` is the easy-to-use replacement for the original idea "checkout a
+pointer / remember to update". But `SAFE_SECTION` holds the container lock for
+the full block. At the end of the block, it reseals the tag automatically.
 
 ```c
 SAFE_SECTION(&cfg, p) {        /* p is a struct system_config * */
@@ -100,23 +105,27 @@ SAFE_SECTION(&cfg, p) {        /* p is a struct system_config * */
 }                              /* tag resealed, lock released here */
 ```
 
-> Do not `return` / `break` / `goto` out of a `SAFE_SECTION` block — that would
-> skip the reseal + unlock. `continue` exits the block cleanly.
+> CAUTION: Do not use `return`, `break` or `goto` to leave a `SAFE_SECTION`
+> block. These statements skip the reseal and the unlock. `continue` leaves
+> the block correctly.
 
-### Two threads sharing a container
+### Two threads that share a container
 
-The mutex embedded in each container (the default) serialises every access, so a
-reader thread can never observe a half-finished update from a writer thread — each
-`SAFE_READ` snapshot is internally consistent and CRC-valid. See
-`samples/producer_consumer` for a runnable demo: a
-producer mutates a multi-field struct with an invariant (`sum == x + y`) via
-`SAFE_UPDATE` while a consumer validates snapshots via `SAFE_READ`; the invariant
-holds on every read.
+By default, each container has its own mutex (the container lock). This lock
+serializes every access. As a result, a reader thread can never see a
+half-finished update from a writer thread. Each `SAFE_READ` snapshot is
+internally consistent, and its CRC is valid.
 
-### Reseal after an external modification
+For a demo that you can run, see `samples/producer_consumer`. In this demo, a
+producer uses `SAFE_UPDATE` to change a struct with several fields and an
+invariant (`sum == x + y`). At the same time, a consumer uses `SAFE_READ` to
+verify snapshots. The invariant holds on every read.
 
-If an audited low-level path writes the storage directly, `SAFE_COMMIT` reseals the
-tag (and refreshes the shadow) over the current contents under the lock:
+### Reseal after an external change
+
+If an audited low-level path writes the storage directly, `SAFE_COMMIT`
+reseals the current payload under the container lock. It computes the tag
+again and refreshes the shadow copy:
 
 ```c
 SAFE_COMMIT(&cfg);   /* recompute the integrity tag in place */
@@ -126,29 +135,38 @@ SAFE_COMMIT(&cfg);   /* recompute the integrity tag in place */
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `SAFE_DATA` | n | Enable the library (selects `CRC`). |
-| `SAFE_DATA_LEVEL_BASIC` / `_LEVEL_ENHANCED` / `_LEVEL_STRICT` | BASIC | Integrity-level preset. ENHANCED implies redundancy + statistics; STRICT additionally implies boot self-test + checked writes and removes `SAFE_COMMIT`/`SAFE_SECTION` from the API surface. Implied options remain individually overridable. |
-| `SAFE_DATA_CRC32_IEEE` / `_CRC16_CCITT` / `_CRC8_CCITT` | CRC32 | Integrity-tag algorithm. A compile-time bound ties tag strength to payload size (CRC-8 ≤ 16 B, CRC-16 ≤ 256 B). |
-| `SAFE_DATA_LOCKING` | y | Embed a `k_mutex` in each container and serialise access. Disable to drop the mutex when a container is only touched from one context (caller then owns mutual exclusion). |
-| `SAFE_DATA_LOCK_TIMEOUT_MS` | 0 | Bound on lock acquisition; on expiry the operation returns `-ETIMEDOUT` (counted + reported). 0 = wait forever. |
-| `SAFE_DATA_REDUNDANT` | n | Keep an inverted shadow copy; enables recovery + RMW rollback (2× payload RAM). |
-| `SAFE_DATA_STATS` | n | Global fault/recovery counters via `safe_data_stats_get()` — the observability hook for a health monitor. |
-| `SAFE_DATA_WRITE_CHECKS_OLD` | n | Verify old contents before overwriting (observe-only; corruption is reported, the write still succeeds). |
-| `SAFE_DATA_SELFTEST` (+ `_SELFTEST_BOOT`) | n | `safe_data_selftest()`: CRC known-answer test + seal/corrupt/detect/recover round trip. `_BOOT` runs it from `SYS_INIT` and panics on failure. |
-| `SAFE_DATA_ALLOW_UNCHECKED_COMMIT` | y (n at STRICT) | Keep `SAFE_COMMIT` (reseal without verify) in the API surface. |
-| `SAFE_DATA_GNU_EXTENSIONS` | y (n at STRICT) | Keep `SAFE_SECTION` (statement expressions, `__typeof__`) in the API surface. |
-| `SAFE_DATA_FAULT_RETURN` / `_FAULT_HANDLER` / `_FAULT_PANIC` | RETURN | Control-flow reaction to an *unrecoverable* fault. Independently of it, a callback registered via `safe_data_fault_handler_register()` receives **all** integrity events (recoveries, timeouts, overwrites, clamped mutator returns). The callback may run with the container lock held: it must not block or touch safe containers. |
+| `SAFE_DATA` | n | Enables the library (selects `CRC`). |
+| `SAFE_DATA_LEVEL_BASIC` / `_LEVEL_ENHANCED` / `_LEVEL_STRICT` | BASIC | Preset for the integrity level. ENHANCED implies the shadow copy and the statistics. STRICT also implies the boot self-test and the verification before a write. STRICT also removes `SAFE_COMMIT` and `SAFE_SECTION` from the API surface. You can override each implied option individually. |
+| `SAFE_DATA_CRC32_IEEE` / `_CRC16_CCITT` / `_CRC8_CCITT` | CRC32 | Algorithm for the integrity tag. A compile-time bound links the tag strength to the payload size (CRC-8 ≤ 16 B, CRC-16 ≤ 256 B). |
+| `SAFE_DATA_LOCKING` | y | Puts a `k_mutex` (the container lock) in each container and serializes access. If only one context uses a container, you can disable this option to remove the mutex. Then the caller is responsible for mutual exclusion. |
+| `SAFE_DATA_LOCK_TIMEOUT_MS` | 0 | Maximum time to take the container lock. If this time expires, the operation returns `-ETIMEDOUT`. The library counts and reports this event. 0 = wait forever. |
+| `SAFE_DATA_REDUNDANT` | n | Keeps an inverted shadow copy of the payload. This option enables recovery and RMW rollback (2× payload RAM). |
+| `SAFE_DATA_STATS` | n | Global counters for faults and recoveries, read with `safe_data_stats_get()`. This is the observability interface for a health monitor. |
+| `SAFE_DATA_WRITE_CHECKS_OLD` | n | Verifies the old payload before a write overwrites it. This option only observes: the library reports corruption, but the write still succeeds. |
+| `SAFE_DATA_SELFTEST` (+ `_SELFTEST_BOOT`) | n | Gives `safe_data_selftest()`: a known-answer test of the CRC and a seal/corrupt/detect/recover round trip. `_BOOT` runs the self-test from `SYS_INIT`. If the self-test fails, the system panics. |
+| `SAFE_DATA_ALLOW_UNCHECKED_COMMIT` | y (n at STRICT) | Keeps `SAFE_COMMIT` (reseal without verification) in the API surface. |
+| `SAFE_DATA_GNU_EXTENSIONS` | y (n at STRICT) | Keeps `SAFE_SECTION` (statement expressions, `__typeof__`) in the API surface. |
+| `SAFE_DATA_FAULT_RETURN` / `_FAULT_HANDLER` / `_FAULT_PANIC` | RETURN | The control-flow reaction to an *unrecoverable* fault. Independently of this reaction, a callback that you register with `safe_data_fault_handler_register()` gets **all** integrity events (recoveries, timeouts, overwrites, clamped mutator returns). The callback can run while the container lock is held. Thus the callback must not block and must not access safe containers. |
 
-Return codes: `0` success, `-EILSEQ` unrecoverable corruption, `-EINVAL` bad
-args, `SAFE_DATA_RECOVERED` (`-EAGAIN`) for a shadow-coverable fault — from
-`safe_data_verify()` it means *recoverable* (pure check, payload untouched);
-from `safe_data_verify_repair()` (lock-held, used internally by
-read/update/`SAFE_SECTION`) it means *repaired in place*.
+Return codes:
+
+* `0`: success.
+* `-EILSEQ`: unrecoverable corruption.
+* `-EINVAL`: invalid arguments.
+* `SAFE_DATA_RECOVERED` (`-EAGAIN`): a fault that the shadow copy can correct.
+  The meaning depends on the function:
+  * From `safe_data_verify()`, it means *recoverable*. This function only
+    verifies. It does not touch the payload.
+  * From `safe_data_verify_repair()`, it means *repaired in place*. This
+    function runs with the container lock held. The read, update and
+    `SAFE_SECTION` operations call it internally.
 
 ## Workspace
 
-The repository is its own west manifest (`west.yml`): Zephyr at a
-release tag plus the zdocs documentation engine, nothing else.
+The repository is its own west manifest (`west.yml`). The manifest adds only
+two projects: Zephyr at a release tag and the zdocs documentation engine.
+
+To make the workspace, run these commands:
 
 ```sh
 west init -m https://github.com/tiacsys/safety-toolbox.git toolbox-ws
@@ -158,13 +176,13 @@ west zephyr-export
 pip install -r zephyr/scripts/requirements.txt
 ```
 
-All commands below run from the workspace root (`toolbox-ws/`).
+Run all the commands below from the workspace root (`toolbox-ws/`).
 
-## Build & run (native_sim)
+## Build and run (native_sim)
 
-The samples are self-contained applications and add this repository as a
-module themselves. On a 64-bit host without 32-bit multilib (e.g. aarch64),
-use `native_sim/native/64` in place of `native_sim`.
+The samples are self-contained applications. Each sample adds this repository
+as a module itself. If your host is 64-bit and has no 32-bit multilib (for
+example aarch64), use `native_sim/native/64` in place of `native_sim`.
 
 ```sh
 # atomic read-modify-write, scoped section, shadow recovery
@@ -180,23 +198,26 @@ build/producer_consumer/zephyr/zephyr.exe    # Ctrl-C to stop (idles after main)
 
 ## Tests
 
-Two test applications, seven twister scenarios. `tests/safe_data` runs in four
-(default, detection-only without the shadow copy, bounded locking, and the
-STRICT preset). `tests/safe_data_fault` runs in three, one per
-unrecoverable-fault reaction (return, handler, panic):
+There are two test applications and seven twister scenarios. `tests/safe_data`
+runs in four scenarios (default, detection-only without the shadow copy,
+bounded locking, and the STRICT preset). `tests/safe_data_fault` runs in three
+scenarios, one for each reaction to an unrecoverable fault (return, handler,
+panic):
 
 ```sh
 west twister -T safety-toolbox/tests -p native_sim -O twister-out
 ```
 
-The twister output directory is also the input to the generated test report
-(see `doc/README.md`). The report build takes it as `-DZDOCS_TWISTER_OUT=<dir>`.
-Without a toolchain, pass the committed fixture `doc/_fixtures/twister`; after
-a fresh run, pass that run's output directory instead.
+The twister output directory is also the input for the generated test report
+(see `doc/README.md`). The report build gets this directory as
+`-DZDOCS_TWISTER_OUT=<dir>`. If you do not have a toolchain, pass the committed
+fixture `doc/_fixtures/twister`. After a new run, pass the output directory of
+that run.
 
-## Using the module
+## Use the module
 
-Add the repository to your own manifest, or pass it on the command line:
+Add the repository to your own manifest. As an alternative, give it on the
+command line:
 
 ```sh
 west build -b <board> <app> -- -DEXTRA_ZEPHYR_MODULES=<path to safety-toolbox>
@@ -204,43 +225,49 @@ west build -b <board> <app> -- -DEXTRA_ZEPHYR_MODULES=<path to safety-toolbox>
 
 ## Evidence case configuration (`affirmatrix.yaml`)
 
-`affirmatrix.yaml` configures the affirmatrix evidence-graph tool for this
-repository. affirmatrix builds a hash-anchored graph from requirement to API
-symbol, test case and test outcome, and seals an evidence package over it.
-The file holds invocation parameters only. Nothing in it enters a hash, and
-relative paths resolve against the file.
+`affirmatrix.yaml` is the configuration of the affirmatrix evidence-graph tool
+for this repository. affirmatrix builds a hash-anchored graph from the
+requirement to the API symbol, the test case and the test outcome. Then it
+seals an evidence package over this graph. The file holds only invocation
+parameters. No value in the file goes into a hash. Relative paths resolve
+against the file.
 
-- `case: ./case` is the case lineage: a nested git worktree on the orphan
-  branch `case`. It holds the graph records, the review events and the
-  sealed packages. Each commit there is a store act of the case owner. The
-  branch stays local: it is not pushed, and `.gitignore` ignores `/case/`.
-- `implementation: toolbox` names this checkout as the implementation, and
+- `case: ./case` is the case lineage. This is a nested git worktree on the
+  orphan branch `case`. It holds the graph records, the review events and the
+  sealed packages. Each commit on this branch is a store act of the case owner.
+  The branch stays local and is not pushed. `.gitignore` ignores `/case/`.
+- `implementation: toolbox` names this checkout as the implementation.
   `repositories:` names this checkout as `toolbox`.
-- The `export:` and `doxygen:` paths under `producer:` point at a documentation
-  build of this commit, in a directory beside the repository
-  (`../bdoc-toolbox-r6/deploy/`): the `needs.json` exports of the
-  requirement specification, the API traceability and the test specification,
-  and the Doxygen XML of the API and the test sources. To use the file, build
-  the documentation (see `doc/README.md`) into such a directory, or change the
-  paths.
-- No test run is named in the file. affirmatrix takes a twister run as a
-  bundle on its command line.
+- The `export:` and `doxygen:` paths under `producer:` point to a documentation
+  build of this commit. This build is in a directory next to the repository
+  (`../bdoc-toolbox-r6/deploy/`). The paths point to these files:
+  - the `needs.json` exports of the requirement specification, the API
+    traceability and the test specification
+  - the Doxygen XML of the API and of the test sources.
 
-Nothing in the module build, the tests or the documentation build reads this
-file.
+  To use the file, build the documentation (see `doc/README.md`) into such a
+  directory. As an alternative, change the paths.
+- The file names no test run. affirmatrix gets a twister run as a bundle on
+  its command line.
 
-## Limitations / notes
+The module build, the tests and the documentation build do not read this file.
 
-* With locking enabled (the default) containers are for **thread context**
-  (the mutex must not be taken from an ISR). For data shared between threads
-  *and* ISRs, use a spinlock-based variant (future work) or copy under the lock
-  from a thread. With `CONFIG_SAFE_DATA_LOCKING=n` the API makes no blocking
-  calls and may be used from a single context such as one ISR — but then no
-  mutual exclusion is provided, so it must not be shared concurrently.
-* Fully populate the payload before `SAFE_INIT` — the tag covers all
-  `sizeof(payload)` bytes including any padding. `SAFE_INIT` does not zero the
-  struct; zero-initialise the instance (e.g. `static`) so padding is defined.
-* Without `SAFE_DATA_REDUNDANT` there is no rollback buffer: a mutator that
-  returns an error must not have modified the payload first (validate up front).
-* The shadow scheme detects and recovers a *single* corrupted copy; a
-  simultaneous double fault is reported as unrecoverable.
+## Limitations and notes
+
+* If locking is enabled (the default), containers are for **thread context**.
+  Code in an ISR must not take the mutex. For data that threads *and* ISRs
+  share, use a spinlock-based variant (future work). As an alternative, copy
+  the data under the lock from a thread.
+* With `CONFIG_SAFE_DATA_LOCKING=n`, the API makes no blocking calls. Then you
+  can use the API from a single context, for example one ISR. But then the API
+  gives no mutual exclusion. Thus two contexts must not use the same container
+  at the same time.
+* Fill the full payload before you call `SAFE_INIT`. The tag covers all
+  `sizeof(payload)` bytes, padding included. `SAFE_INIT` does not set the
+  struct to zero. Thus, initialize the instance to zero (for example, make it
+  `static`), so that the padding has a defined value.
+* Without `SAFE_DATA_REDUNDANT`, there is no rollback buffer. Thus, a mutator
+  that returns an error must not change the payload before it returns. Do all
+  verification before the first change to the payload.
+* The shadow-copy scheme detects and recovers a *single* corrupted copy. The
+  library reports a simultaneous double fault as unrecoverable.

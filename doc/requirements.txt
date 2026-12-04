@@ -6,13 +6,13 @@
 #
 #   pip install -r safety-toolbox/doc/requirements.txt
 #
-# Pinned to the versions that every docs build of this repository used
-# (r4 to r6, 2026-09 and 2026-10). zdocs pins its own engine set in
-# tools/zdocs/sphinx/requirements-doc.txt; the engine packages here have the
-# same versions. Change a version only together with a full docs build.
+# Each package is pinned to the version that every docs build of this
+# repository used (r4 to r6, 2026-09 and 2026-10). zdocs pins its own engine
+# set in tools/zdocs/sphinx/requirements-doc.txt. The engine packages here have
+# the same versions. Change a version only together with a full docs build.
 
 # Workspace and Zephyr module discovery (find_package(Zephyr) runs
-# zephyr_module.py, which validates module.yml files with jsonschema).
+# zephyr_module.py, which verifies module.yml files with jsonschema).
 west==1.4.0
 jsonschema==4.26.0
 PyYAML==6.0.3

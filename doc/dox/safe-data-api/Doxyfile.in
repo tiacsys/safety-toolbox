@@ -1,7 +1,7 @@
 # Doxygen template — Safe Data API documentation (HTML).
-# Configured by the zdocs engine (@ONLY): @DOXY_SRC_DIR@ is this folder,
-# @SAFE_DATA_BASE@ the repository root (set in doc/CMakeLists.txt). zdocs
-# appends the keys it owns (HTML/XML output, tag files, theme, version).
+# The zdocs engine configures this file (@ONLY). @DOXY_SRC_DIR@ is this folder.
+# @SAFE_DATA_BASE@ is the repository root (set in doc/CMakeLists.txt). zdocs
+# appends the keys that it owns (HTML/XML output, tag files, theme, version).
 
 PROJECT_NAME           = "Safe Data API"
 PROJECT_BRIEF          = "CRC-protected (optionally redundant) data containers for Zephyr"
@@ -16,8 +16,9 @@ INPUT                  = @DOXY_SRC_DIR@/groups.dox \
 USE_MDFILE_AS_MAINPAGE = @SAFE_DATA_BASE@/README.md
 RECURSIVE              = NO
 
-# Document the full API surface: pretend every Kconfig gate is enabled, and
-# let __DOXYGEN__-guarded blocks (SAFE_COMMIT, SAFE_SECTION, selftest) appear.
+# Document the full API surface. Doxygen sees every Kconfig option as enabled,
+# and shows the blocks guarded by __DOXYGEN__ (SAFE_COMMIT, SAFE_SECTION,
+# selftest).
 PREDEFINED             = __DOXYGEN__ \
                          CONFIG_SAFE_DATA \
                          CONFIG_SAFE_DATA_LOCKING=1 \
@@ -38,18 +39,20 @@ EXTRACT_STATIC         = YES
 OPTIMIZE_OUTPUT_FOR_C  = YES
 TYPEDEF_HIDES_STRUCT   = YES
 
-# Hide the implementation-detail namespace (z_/Z_ prefixed helpers and the
+# Hide the implementation details (the helpers with a z_/Z_ prefix and the
 # private container access macros) from the rendered API.
 EXCLUDE_SYMBOLS        = z_* Z_* _SAFE_*
 
 QUIET                  = YES
 WARN_IF_UNDOCUMENTED   = NO
 
-# @kconfig_depends{COND}: a Kconfig condition the symbol exists or works under
-# (one per condition); zdocs puts it into the impl need's depends_on field.
+# @kconfig_depends{COND}: a Kconfig condition that the symbol needs to exist or
+# to work (one for each condition). zdocs puts it into the depends_on field of
+# the impl need.
 ALIASES                = "kconfig_depends{1}=\xrefitem kconfig_depends \"Depends on\" \"Kconfig dependencies\" \1"
 
-# Requirement traceability (the API satisfies requirements; verification is in the test sources).
+# Requirement traceability. The API satisfies requirements. The test sources
+# contain the verification.
 REQ_TRACEABILITY_INFO  = UNSATISFIED_ONLY
 
 GENERATE_HTML          = YES

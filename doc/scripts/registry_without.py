@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Write a copy of the document registry without some documents.
 
-doc/CMakeLists.txt calls this when SAFE_DATA_DOC_TEST_REPORT is OFF, so a
-build without a twister run leaves the test report out. zdocs derives every
-cross-document link and the navigation from the registry, so a document that
-is not in the registry is not built and no peer links to it.
+If SAFE_DATA_DOC_TEST_REPORT is OFF, doc/CMakeLists.txt calls this script.
+Then a build without a twister run does not include the test report. zdocs
+derives every cross-document link and the navigation from the registry. As a
+result, zdocs does not build a document that is not in the registry, and no
+peer links to it.
 
 zdocs resolves a relative ``doc_dir:`` against the directory of the registry
-file. The copy lives in the build directory, so this script makes every
-``doc_dir:`` absolute (resolved against the original registry).
+file. The copy is in the build directory. For this reason, this script makes
+every ``doc_dir:`` absolute (resolved against the original registry).
 """
 
 import argparse
@@ -38,8 +39,9 @@ def main() -> int:
             return 1
         del documents[doc_id]
 
-    # A remaining document that names a dropped one (for example as its
-    # testmodule spec) would fail later with a less clear message.
+    # A remaining document can name a removed document (for example, as its
+    # testmodule spec). Without this check, the build fails later with a less
+    # clear message.
     for doc_id, entry in documents.items():
         text = yaml.safe_dump(entry)
         for dropped in args.drop:

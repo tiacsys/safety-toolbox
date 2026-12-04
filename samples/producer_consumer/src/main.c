@@ -4,19 +4,22 @@
  *
  * producer_consumer - two threads sharing one protected struct.
  *
- * This is the scenario the mutex inside a safe container exists for: a producer
- * thread mutates a multi-field struct that has an *internal invariant*
- * (sum == x + y), while a consumer thread reads it concurrently. Because every
- * mutation runs under the container lock (SAFE_UPDATE holds it across the whole
- * read-modify-write) and every read verifies + copies under the same lock
- * (SAFE_READ), the consumer can never observe a torn, half-updated struct: each
- * snapshot it gets is internally consistent and CRC-valid.
+ * The mutex inside a safe container (the container lock) exists for this
+ * scenario. A producer thread changes a struct with several fields and an
+ * *internal invariant* (sum == x + y). At the same time, a consumer thread
+ * reads the struct.
  *
- * To make that guarantee visible, the producer deliberately writes the fields
- * one at a time *inside* the transaction (with a tiny yield between them, so the
- * window for a race is wide). Without serialisation a reader would frequently
- * catch sum != x + y; with the safe container it never does. The consumer
- * counts any invariant violation and the run FAILs if the count is non-zero.
+ * Every mutation runs under the container lock: SAFE_UPDATE holds it for the
+ * full read-modify-write. Every read (SAFE_READ) verifies and copies under the
+ * same lock. Thus the consumer can never see a torn, half-updated struct.
+ * Each snapshot that it gets is internally consistent, and its integrity tag
+ * (CRC) is valid.
+ *
+ * To make this guarantee visible, the producer intentionally writes the fields
+ * one at a time *inside* the transaction. It yields between the writes, so the
+ * window for a race is wide. Without serialization, a reader can often see
+ * sum != x + y. With the safe container, a reader never sees it. The consumer
+ * counts each invariant violation. If the count is not zero, the run FAILs.
  */
 
 #include <zephyr/kernel.h>
@@ -26,7 +29,7 @@
 
 LOG_MODULE_REGISTER(producer_consumer, LOG_LEVEL_INF);
 
-/* Internal invariant the consumer relies on: sum == x + y, and all three fields
+/* Internal invariant that the consumer uses: sum == x + y, and all three fields
  * belong to the same generation (seq).
  */
 struct shared {
@@ -41,7 +44,7 @@ static struct safe_shared shr;
 
 #define ITERATIONS 2000
 
-/* Stats the consumer reports back to main. */
+/* Statistics that the consumer reports back to main. */
 static atomic_t reads_done;
 static atomic_t invariant_breaks;
 
@@ -55,10 +58,10 @@ static struct k_thread producer_thread;
 static struct k_thread consumer_thread;
 
 /*
- * Mutator run with the lock held by SAFE_UPDATE. It writes the three dependent
- * fields one at a time and yields between them: the struct is momentarily
- * inconsistent (sum != x + y) *inside* this function, but the lock guarantees no
- * reader can observe that intermediate state.
+ * Mutator that runs while SAFE_UPDATE holds the lock. It writes the three
+ * dependent fields one at a time and yields between them. Thus the struct is
+ * temporarily inconsistent (sum != x + y) *inside* this function. But the lock
+ * guarantees that no reader can see this intermediate state.
  */
 static int advance(void *payload, void *user)
 {
@@ -68,7 +71,7 @@ static int advance(void *payload, void *user)
 	ARG_UNUSED(user);
 
 	s->x = n;
-	k_yield();          /* widen the inconsistency window on purpose */
+	k_yield();          /* make the inconsistency window wider on purpose */
 	s->y = n * 10U;
 	k_yield();
 	s->sum = s->x + s->y;
@@ -97,8 +100,8 @@ static void consumer_fn(void *a, void *b, void *c)
 
 	for (int i = 0; i < ITERATIONS; i++) {
 		if (SAFE_READ(&shr, &snap) == 0) {
-			/* The whole point: this snapshot must be internally
-			 * consistent, never a torn write.
+			/* The purpose of the sample: this snapshot must be
+			 * internally consistent, never a torn write.
 			 */
 			if (snap.sum != snap.x + snap.y) {
 				atomic_inc(&invariant_breaks);
