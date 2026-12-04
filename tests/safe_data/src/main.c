@@ -209,9 +209,9 @@ ZTEST(safe_data, test_section_scope)
  * The test takes the container lock before each section. The container lock
  * is a recursive mutex, so the section can take it again. The section must
  * release the lock exactly once: at the normal exit from the block, and at an
- * exit with `continue`. After each section, the test thread must still hold
- * the outer lock, with a lock count of 1. An additional release in the
- * section also releases the outer lock, and the test detects this.
+ * exit with `continue` or `break`. After each section, the test thread must
+ * still hold the outer lock, with a lock count of 1. An additional release in
+ * the section also releases the outer lock, and the test detects this.
  *
  * @testid{TC_SAFE_DATA_SECTION_UNLOCKS_ONCE}
  * @verifies SD-REQ-021
@@ -250,12 +250,22 @@ ZTEST(safe_data, test_section_unlocks_once)
 	zassert_equal(lock->lock_count, 1,
 		      "continue: the section must unlock exactly once");
 
+	/* Exit with break. */
+	SAFE_SECTION(&sp, p) {
+		p->a += 1;
+		break;
+	}
+	zassert_equal_ptr(lock->owner, k_current_get(),
+			  "break: the outer lock must still be held");
+	zassert_equal(lock->lock_count, 1,
+		      "break: the section must unlock exactly once");
+
 	zassert_ok(k_mutex_unlock(lock));
 	zassert_is_null(lock->owner, "the container lock must be free");
 
-	/* Both sections resealed their changes. */
+	/* All three sections resealed their changes. */
 	zassert_ok(SAFE_READ(&sp, &out));
-	zassert_equal(out.a, 3);
+	zassert_equal(out.a, 4);
 #else
 	ztest_test_skip(); /* SAFE_SECTION or locking not configured */
 #endif

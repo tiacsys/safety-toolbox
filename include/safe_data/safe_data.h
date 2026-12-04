@@ -663,9 +663,9 @@ static inline void z_safe_unlock(struct k_mutex *lock)
  *   }
  * @endcode
  *
- * @note Do not use `return`/`break`/`goto` to leave the block. These skip the
- *       reseal and the unlock. You can use `continue`, because it exits the
- *       block normally.
+ * @note Do not use `return` or `goto` to leave the block. These skip the
+ *       reseal and the unlock. You can use `break` or `continue`. Both exit
+ *       the block normally, and the macro then reseals and unlocks.
  *
  * @note This macro uses GNU C extensions (statement expressions, __typeof__)
  *       and hides control flow in a macro. It is available only with
