@@ -1,6 +1,6 @@
 tests:
-  # Default suite: redundant shadow copy on, so the recovery / rollback paths
-  # are exercised.
+  # Default suite: the shadow copy is on, so the tests run the recovery and
+  # rollback paths.
   safe_data.api:
     platform_allow:
       - native_sim
@@ -10,8 +10,9 @@ tests:
     extra_configs:
       - CONFIG_SAFE_DATA_REDUNDANT=y
 
-  # Detection-only variant: no shadow copy. Exercises the !REDUNDANT branches
-  # (corruption is detected but not recoverable, abort leaves a detectable tag).
+  # Detection-only variant: no shadow copy. The tests run the !REDUNDANT
+  # branches. Corruption is detectable but not recoverable. An abort leaves an
+  # integrity tag (CRC) that does not match, and verification detects this.
   safe_data.api.plain:
     platform_allow:
       - native_sim
@@ -22,7 +23,7 @@ tests:
       - CONFIG_SAFE_DATA_REDUNDANT=n
 
   # Bounded locking: a contended container access must fail with -ETIMEDOUT
-  # within the configured bound and the timeout must be observable.
+  # within the configured bound. The timeout must be observable.
   safe_data.api.timeout:
     platform_allow:
       - native_sim

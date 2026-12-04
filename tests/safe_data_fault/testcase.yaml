@@ -1,5 +1,6 @@
 tests:
-  # Unrecoverable-fault reaction RETURN: the caller gets -EILSEQ, no handler.
+  # Unrecoverable-fault reaction RETURN: the caller gets -EILSEQ and no handler
+  # runs.
   safe_data.fault.return:
     platform_allow:
       - native_sim
@@ -9,7 +10,8 @@ tests:
     extra_configs:
       - CONFIG_SAFE_DATA_FAULT_RETURN=y
 
-  # Reaction HANDLER: safe_data_fault_handler() runs, then -EILSEQ returns.
+  # Reaction HANDLER: safe_data_fault_handler() runs, then the call returns
+  # -EILSEQ.
   safe_data.fault.handler:
     platform_allow:
       - native_sim

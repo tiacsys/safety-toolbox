@@ -1,13 +1,16 @@
 Safe Data API — Test Specification
 ###################################
 
-Test cases for the Safe Data API. The content is generated from the annotated
-``ZTEST()`` functions: Doxygen first renders the test sources into XML (the
-ztest macros are modelled as doxygen groups — one group per test application,
-one nested group per ztest suite); the ``testmodule`` directive then turns
-every test function into a sphinx-needs ``test_case`` item carrying its
-``@testid``, ``@verifies`` (→ ``verifies`` links into the *Requirement
-Specification*) and status annotations.
+This document gives the test cases for the Safe Data API. The build generates
+the content from the annotated ``ZTEST()`` functions in two steps:
+
+#. Doxygen renders the test sources into XML. Doxygen groups model the ztest
+   macros: one group for each test application, and one nested group for each
+   ztest suite.
+#. The ``testmodule`` directive turns each test function into a sphinx-needs
+   ``test_case`` item. The item has the ``@testid``, ``@verifies`` (→
+   ``verifies`` links into the *Requirement Specification*), and status
+   annotations of the test function.
 
 .. toctree::
    :maxdepth: 2

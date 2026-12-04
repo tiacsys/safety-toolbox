@@ -1,13 +1,13 @@
 # Doxygen template — Safe Data API test specification (XML + HTML).
-# Configured by the zdocs engine (@ONLY): @DOXY_SRC_DIR@ is this folder,
-# @SAFE_DATA_BASE@ the repository root (set in doc/CMakeLists.txt). zdocs
-# appends the keys it owns (HTML/XML output, tag files, theme, version).
+# The zdocs engine configures this file (@ONLY). @DOXY_SRC_DIR@ is this folder.
+# @SAFE_DATA_BASE@ is the repository root (set in doc/CMakeLists.txt). zdocs
+# appends the keys that it owns (HTML/XML output, tag files, theme, version).
 #
-# The PREDEFINED expansions turn the ztest macros into doxygen-visible
-# entities: every ZTEST_SUITE() defines a doxygen group named after the ztest
-# suite, every ZTEST() function joins that group. The group hierarchy above
-# the suites (all_tests / safe_data_tests / safe_data_module) lives in
-# groups.dox and the annotations in the test sources.
+# The PREDEFINED expansions make the ztest macros visible to Doxygen. Every
+# ZTEST_SUITE() defines a Doxygen group with the name of the ztest suite.
+# Every ZTEST() function becomes a member of that group. groups.dox and the
+# annotations in the test sources define the group hierarchy above the suites
+# (all_tests / safe_data_tests / safe_data_module).
 
 PROJECT_NAME           = "Safe Data API Test Specification"
 PROJECT_BRIEF          = "Annotated ztest sources of the Safe Data API"
@@ -33,14 +33,15 @@ SORT_MEMBER_DOCS       = NO
 QUIET                  = YES
 WARN_IF_UNDOCUMENTED   = NO
 
-# Test-annotation vocabulary (subset of the zephyr-safety conventions):
+# Test-annotation vocabulary (a subset of the zephyr-safety conventions):
 #   @testid{ID}      stable test-case ID    -> xrefsect "testids"
 #   @verifies REQ-ID verified requirement   -> native Doxygen (>= 1.16),
-#                    one UID per command; resolved against the requirement
-#                    specification's needs tag (doxygen_tag in documents.yaml)
+#                    one UID for each command. Doxygen resolves it against
+#                    the needs tag file of the requirement specification
+#                    (doxygen_tag in documents.yaml).
 #   @draft/@active/@obsolete  test status   -> xrefsect "test_<status>"
-#   @kconfig_depends{COND}    a Kconfig condition the test needs to run
-#                    (one per condition) -> the need's depends_on field
+#   @kconfig_depends{COND}    a Kconfig condition that the test needs to run
+#                    (one for each condition) -> the depends_on field of the need
 ALIASES                = "testid{1}=\xrefitem testids \"Test ID\" \"Test IDs\" \1" \
                          "draft=\qualifier draft^^\xrefitem test_draft \"Test Status: Draft\" \"Draft Test Cases\"" \
                          "active=\qualifier active^^\xrefitem test_active \"Test Status: Active\" \"Active Test Cases\"" \
@@ -59,7 +60,8 @@ PREDEFINED             = __DOXYGEN__ \
                          "ZTEST_SUITE(suite, u1, u2, u3, u4, u5)=/** \defgroup suite suite */"
 SKIP_FUNCTION_MACROS   = NO
 
-# Requirement traceability (the tests verify requirements; satisfaction is in the API).
+# Requirement traceability. The tests verify requirements. The API satisfies
+# requirements.
 REQ_TRACEABILITY_INFO  = UNVERIFIED_ONLY
 
 GENERATE_HTML          = YES

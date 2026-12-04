@@ -4,13 +4,16 @@
  *
  * transaction - atomic read-modify-write and shadow-copy recovery.
  *
- * Demonstrates the two ergonomic, race-free ways to mutate protected data:
- *   1. SAFE_UPDATE() - a callback transaction (lock held across the whole RMW).
- *   2. SAFE_SECTION() - a scoped block with a typed payload pointer; the tag is
- *      resealed and the lock released automatically at the end of the block.
+ * This sample shows the two easy-to-use ways to change protected data without
+ * a race:
+ *   1. SAFE_UPDATE() - a callback transaction (the lock is held for the full
+ *      RMW).
+ *   2. SAFE_SECTION() - a scoped block with a typed payload pointer. At the end
+ *      of the block, the macro reseals the integrity tag (CRC) and releases
+ *      the lock automatically.
  *
- * Then it corrupts one copy of the data and shows verify recovering it from the
- * redundant shadow copy (CONFIG_SAFE_DATA_REDUNDANT=y).
+ * Then the sample corrupts one copy of the data. It shows how the verification
+ * recovers the data from the shadow copy (CONFIG_SAFE_DATA_REDUNDANT=y).
  */
 
 #include <zephyr/kernel.h>
@@ -29,7 +32,7 @@ struct counters {
 SAFE_CONTAINER_DEFINE(safe_counters, struct counters);
 static struct safe_counters ctr;
 
-/* Mutator for SAFE_UPDATE: applied atomically with the lock held. */
+/* Mutator for SAFE_UPDATE. It runs atomically, with the lock held. */
 static int on_event(void *payload, void *user)
 {
 	struct counters *c = payload;
@@ -39,7 +42,7 @@ static int on_event(void *payload, void *user)
 	c->balance += delta;
 	if (c->balance < 0) {
 		c->errors++;
-		return -ERANGE; /* abort: leaves payload + tag untouched */
+		return -ERANGE; /* abort: payload and tag stay unchanged */
 	}
 	return 0;
 }
@@ -58,13 +61,13 @@ int main(void)
 	ret = SAFE_UPDATE(&ctr, on_event, &delta);
 	LOG_INF("update(+100) -> %d", ret);
 
-	/* 2. Scoped section: plain-C access, auto reseal + unlock at block end. */
+	/* 2. Scoped section: plain-C access, automatic reseal and unlock at the end. */
 	SAFE_SECTION(&ctr, c) {
 		c->events++;
 		c->balance += 50;
 	}
 
-	/* 3. An aborting transaction does not corrupt the data. */
+	/* 3. An aborted transaction does not corrupt the data. */
 	delta = -10000;
 	ret = SAFE_UPDATE(&ctr, on_event, &delta);
 	LOG_INF("update(-10000) -> %d (expected %d; balance unchanged)",
@@ -75,7 +78,8 @@ int main(void)
 		snap.events, snap.errors, snap.balance);
 
 	/* 4. Corrupt the live payload directly, then read it back. With the
-	 * redundant shadow enabled, verify repairs it from the good copy.
+	 * shadow copy enabled, the verification repairs the payload from the
+	 * good copy.
 	 */
 	LOG_INF("--- corrupting live payload ---");
 	ctr.payload.balance = 0x7FFFFFFF;

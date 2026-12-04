@@ -1,15 +1,16 @@
 # Copyright (c) 2026 The safety-toolbox contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# sphinx-needs configuration shared by every document (ZDOCS_NEEDS_CONFIG).
-# Project-scoped: each document imports the needs of every needs-publishing
-# peer, and sphinx-needs rejects an imported need whose type it does not know.
+# sphinx-needs configuration that every document shares (ZDOCS_NEEDS_CONFIG).
+# The scope is the project. Each document imports the needs of every peer that
+# publishes needs. sphinx-needs rejects an imported need of an unknown type.
 
 [needs]
 id_regex = "^[A-Za-z][A-Za-z0-9_-]*$"
 build_json = true
-# Byte-identical needs.json across rebuilds of the same sources: no file- or
-# version-level timestamps. The exports are hashed downstream (evidence graph).
+# needs.json is byte-identical across rebuilds of the same sources. It has no
+# timestamps at file level or version level. The exports are hashed downstream
+# (evidence graph).
 reproducible_json = true
 
 [[needs.types]]
@@ -26,8 +27,8 @@ prefix = "SD-REQ-"
 color = "#FDEBD0"
 style = "node"
 
-# The three types the testmodule/testreport directives emit, under the
-# engine's default names.
+# The three types that the testmodule/testreport directives emit, with the
+# default names of the engine.
 [[needs.types]]
 directive = "test_case"
 title = "Test Case"
@@ -49,8 +50,9 @@ prefix = "TR-"
 color = "#D6E4F7"
 style = "node"
 
-# One need per API symbol that carries a Doxygen `@satisfies`, emitted by
-# `.. symbolneeds::` (api-traceability) under the engine's default name.
+# One need for each API symbol that has a Doxygen `@satisfies`.
+# `.. symbolneeds::` (api-traceability) emits it with the default name of the
+# engine.
 [[needs.types]]
 directive = "impl"
 title = "Implementation"
@@ -83,7 +85,7 @@ description = "Test result covers a requirement"
 incoming = "covered by"
 outgoing = "covers"
 
-# The custom fields the testmodule/testreport directives attach to needs.
+# The custom fields that the testmodule/testreport directives attach to needs.
 [needs.fields.test_function]
 description = "C function name of the test"
 nullable = true
@@ -138,7 +140,7 @@ nullable = true
 [needs.fields.reason.schema]
 type = "string"
 
-# Kconfig conditions a test case or API symbol needs (@kconfig_depends).
+# Kconfig conditions that a test case or API symbol needs (@kconfig_depends).
 [needs.fields.depends_on]
 description = "Kconfig condition(s) the item needs; several joined with '; '"
 nullable = true

@@ -2,9 +2,9 @@
  * Copyright (c) 2026 The safety-toolbox contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests for the Safe Data API. Built with CONFIG_SAFE_DATA_REDUNDANT=y so
- * the recovery paths are exercised; redundancy-specific assertions are guarded
- * with IS_ENABLED().
+ * Unit tests for the Safe Data API. The build sets
+ * CONFIG_SAFE_DATA_REDUNDANT=y, so the tests run the recovery paths.
+ * IS_ENABLED() guards the assertions that need the shadow copy.
  */
 
 #include <zephyr/ztest.h>
@@ -31,9 +31,9 @@ static void reset_to(uint32_t a, uint16_t b, uint8_t c)
 }
 
 /**
- * @brief Init seals and verification passes
+ * @brief Init seals the payload and verification passes
  *
- * SAFE_INIT seals the freshly written payload; SAFE_VERIFY on the untouched
+ * SAFE_INIT seals the newly written payload. SAFE_VERIFY on the unchanged
  * container returns 0.
  *
  * @testid{TC_SAFE_DATA_INIT_AND_VERIFY}
@@ -50,8 +50,8 @@ ZTEST(safe_data, test_init_and_verify)
 /**
  * @brief Read returns the sealed value
  *
- * A value written through SAFE_WRITE is returned bit-exact by a validated
- * SAFE_READ.
+ * SAFE_READ verifies the container. Then it returns a bit-exact copy of the
+ * value that SAFE_WRITE wrote.
  *
  * @testid{TC_SAFE_DATA_READ_ROUNDTRIP}
  * @verifies SD-REQ-005
@@ -72,12 +72,13 @@ ZTEST(safe_data, test_read_roundtrip)
 /**
  * @brief Write replaces the payload and reseals
  *
- * After SAFE_WRITE the container verifies clean and a subsequent read returns
- * the new value: the tag can never go stale across a write.
+ * After SAFE_WRITE, the container passes verification and the next read returns
+ * the new value. A write can never leave a stale integrity tag (CRC).
  *
- * Status obsolete (demonstration of status handling): superseded by
- * TC_SAFE_DATA_READ_ROUNDTRIP, which checks the resealed write through a
- * validated read. The test still runs.
+ * Status obsolete (a demonstration of the status handling):
+ * TC_SAFE_DATA_READ_ROUNDTRIP replaces this test. That test verifies the
+ * resealed write through a read that verifies the container. The test still
+ * runs.
  *
  * @testid{TC_SAFE_DATA_WRITE_RESEALS}
  * @verifies SD-REQ-006
@@ -108,15 +109,17 @@ static int mut_abort(void *payload, void *user)
 	struct payload *p = payload;
 
 	ARG_UNUSED(user);
-	p->a = 0xFFFFFFFF; /* must be rolled back logically (tag not resealed) */
+	/* The abort must roll this back logically and not reseal the tag. */
+	p->a = 0xFFFFFFFF;
 	return -ERANGE;
 }
 
 /**
  * @brief Update commits a mutator transaction
  *
- * SAFE_UPDATE runs the mutator under the lock and reseals on a zero return;
- * the committed value is visible to the next read.
+ * SAFE_UPDATE runs the mutator while it holds the container lock. If the
+ * mutator returns zero, SAFE_UPDATE reseals the container. The next read sees
+ * the committed value.
  *
  * @testid{TC_SAFE_DATA_UPDATE_COMMITS}
  * @verifies SD-REQ-007
@@ -136,9 +139,10 @@ ZTEST(safe_data, test_update_commits)
 /**
  * @brief Aborted update leaves a consistent container
  *
- * A mutator returning a negative errno aborts the transaction. With the
- * redundant shadow the payload is rolled back to the pre-update value; without
- * it the partial write is detectable via the (not resealed) tag.
+ * If the mutator returns a negative errno, the transaction aborts. With the
+ * shadow copy, the abort rolls the payload back to the value before the update.
+ * Without the shadow copy, the tag is not resealed, so the partial write is
+ * detectable.
  *
  * @testid{TC_SAFE_DATA_UPDATE_ABORT_KEEPS_INTEGRITY}
  * @verifies SD-REQ-007
@@ -154,8 +158,9 @@ ZTEST(safe_data, test_update_abort_keeps_integrity)
 	ret = SAFE_UPDATE(&sp, mut_abort, NULL);
 	zassert_equal(ret, -ERANGE, "mutator's error must propagate");
 
-	/* The mutator wrote a->0xFFFFFFFF then aborted. With the shadow copy
-	 * the transaction rolls the payload back, leaving the container clean.
+	/* The mutator set a to 0xFFFFFFFF and then aborted. With the shadow
+	 * copy, the transaction rolls the payload back. As a result, the
+	 * container passes verification.
 	 */
 	if (IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT)) {
 		zassert_ok(SAFE_VERIFY(&sp), "abort must roll back cleanly");
@@ -170,8 +175,9 @@ ZTEST(safe_data, test_update_abort_keeps_integrity)
 /**
  * @brief SAFE_SECTION reseals at scope exit
  *
- * Modifications made through the typed pointer inside a SAFE_SECTION block are
- * sealed automatically on normal scope exit and visible to the next read.
+ * Code in a SAFE_SECTION block changes the payload through the typed pointer.
+ * At the normal exit from the scope, SAFE_SECTION seals these changes
+ * automatically. The next read sees the changes.
  *
  * @testid{TC_SAFE_DATA_SECTION_SCOPE}
  * @verifies SD-REQ-021
@@ -198,11 +204,12 @@ ZTEST(safe_data, test_section_scope)
 }
 
 /**
- * @brief Payload corruption detected; verification is pure
+ * @brief Verification detects payload corruption and is pure
  *
- * Out-of-band payload corruption is detected by SAFE_VERIFY without modifying
- * the payload (pure check). With the shadow copy the subsequent locked read
- * repairs and reseals; without it the fault is unrecoverable.
+ * SAFE_VERIFY detects out-of-band corruption of the payload. It does not change
+ * the payload (pure check). With the shadow copy, the next locked read repairs
+ * the payload and reseals it. Without the shadow copy, the fault is
+ * unrecoverable.
  *
  * @testid{TC_SAFE_DATA_DETECTS_CORRUPTION}
  * @verifies SD-REQ-003
@@ -213,12 +220,13 @@ ZTEST(safe_data, test_detects_corruption)
 {
 	reset_to(100, 200, 30);
 
-	/* Corrupt the live payload behind the API's back. */
+	/* Corrupt the live payload directly, not through the API. */
 	sp.payload.a = 0x12345678;
 
 	if (IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT)) {
-		/* shadow still good -> recoverable; verify is PURE and must
-		 * not have repaired anything yet.
+		/* The shadow copy is still correct, so the corruption is
+		 * recoverable. SAFE_VERIFY is PURE: it must not repair
+		 * anything.
 		 */
 		struct payload out;
 
@@ -226,7 +234,7 @@ ZTEST(safe_data, test_detects_corruption)
 		zassert_equal(sp.payload.a, 0x12345678,
 			      "verify must not modify the payload");
 
-		/* The locked read repairs in place and reseals. */
+		/* The locked read repairs and reseals the payload in place. */
 		zassert_ok(SAFE_READ(&sp, &out));
 		zassert_equal(out.a, 100, "payload must be restored from shadow");
 		zassert_equal(sp.payload.a, 100);
@@ -238,8 +246,9 @@ ZTEST(safe_data, test_detects_corruption)
 /**
  * @brief verify_repair restores the payload in place
  *
- * safe_data_verify_repair() (lock-held contract) restores a corrupted payload
- * from the shadow copy in place; the container verifies clean afterwards.
+ * safe_data_verify_repair() restores a corrupted payload in place from the
+ * shadow copy. The caller must hold the container lock. After the repair, the
+ * container passes verification.
  *
  * @testid{TC_SAFE_DATA_VERIFY_REPAIR_FIXES_IN_PLACE}
  * @verifies SD-REQ-004
@@ -256,8 +265,9 @@ ZTEST(safe_data, test_verify_repair_fixes_in_place)
 	reset_to(100, 200, 30);
 	sp.payload.a = 0x12345678;
 
-	/* verify_repair (here with external mutual exclusion: single thread)
-	 * restores the payload; the tag is still stale until a reseal.
+	/* verify_repair restores the payload. Here, the single test thread
+	 * gives the external mutual exclusion. The tag stays stale until the
+	 * container is resealed.
 	 */
 	zassert_equal(safe_data_verify_repair(&sp.payload, sizeof(sp.payload),
 					      sp._crc, _SAFE_SHADOW(&sp)),
@@ -270,9 +280,9 @@ ZTEST(safe_data, test_verify_repair_fixes_in_place)
 /**
  * @brief Unchecked commit reseals an external modification
  *
- * SAFE_COMMIT re-tags the current contents after an audited direct
- * modification of the storage (only available with
- * CONFIG_SAFE_DATA_ALLOW_UNCHECKED_COMMIT).
+ * After an audited direct modification of the storage, SAFE_COMMIT reseals the
+ * current payload. SAFE_COMMIT is available only with
+ * CONFIG_SAFE_DATA_ALLOW_UNCHECKED_COMMIT.
  *
  * @testid{TC_SAFE_DATA_COMMIT_RESEALS_EXTERNAL_WRITE}
  * @verifies SD-REQ-022
@@ -288,10 +298,10 @@ ZTEST(safe_data, test_commit_reseals_external_write)
 
 	reset_to(1, 2, 3);
 
-	/* Modify the storage directly (as an audited low-level path might),
-	 * then SAFE_COMMIT reseals the tag (and refreshes the shadow) over the
-	 * new contents. commit does not verify first, so this works the same
-	 * with or without the redundant copy.
+	/* Modify the storage directly, as an audited low-level path can do.
+	 * Then SAFE_COMMIT reseals the new payload: it computes a new tag and
+	 * refreshes the shadow copy. SAFE_COMMIT does not verify first. Thus
+	 * this step works the same with or without the shadow copy.
 	 */
 	sp.payload.a = 77;
 	zassert_ok(SAFE_COMMIT(&sp));
@@ -302,14 +312,15 @@ ZTEST(safe_data, test_commit_reseals_external_write)
 }
 
 /**
- * @brief Stale tag with consistent data recovers
+ * @brief Stale tag with a consistent payload recovers
  *
- * When only the stored tag is corrupted (payload and shadow agree), the fault
- * is recoverable; a locked read makes the reseal durable.
+ * If only the stored tag is corrupted and the payload and shadow copy agree,
+ * the fault is recoverable. A locked read then reseals the tag, so the
+ * recovery is durable.
  *
- * Status draft (demonstration of status handling): SD-REQ-009 is also
- * verified by TC_SAFE_DATA_DETECTS_CORRUPTION and
- * TC_SAFE_DATA_VERIFY_REPAIR_FIXES_IN_PLACE. The test still runs.
+ * Status draft (a demonstration of the status handling):
+ * TC_SAFE_DATA_DETECTS_CORRUPTION and TC_SAFE_DATA_VERIFY_REPAIR_FIXES_IN_PLACE
+ * also verify SD-REQ-009. The test still runs.
  *
  * @testid{TC_SAFE_DATA_STALE_TAG_RECOVERS}
  * @verifies SD-REQ-009
@@ -326,8 +337,9 @@ ZTEST(safe_data, test_stale_tag_recovers)
 
 	reset_to(5, 6, 7);
 
-	/* Corrupt ONLY the stored tag; payload and shadow stay consistent.
-	 * verify() must notice the data itself is fine and report RECOVERED.
+	/* Corrupt ONLY the stored tag. The payload and the shadow copy stay
+	 * consistent. verify() must find that the payload itself is correct
+	 * and report RECOVERED.
 	 */
 	sp._crc ^= 0xA5A5A5A5u;
 	zassert_equal(SAFE_VERIFY(&sp), SAFE_DATA_RECOVERED,
@@ -342,8 +354,8 @@ ZTEST(safe_data, test_stale_tag_recovers)
 /**
  * @brief Double fault is unrecoverable
  *
- * Inconsistent corruption of payload AND shadow leaves no copy to vouch for
- * the data: verification reports -EILSEQ.
+ * Inconsistent corruption of the payload AND the shadow copy leaves no copy
+ * that the API can trust. Verification returns -EILSEQ.
  *
  * @testid{TC_SAFE_DATA_DOUBLE_FAULT_UNRECOVERABLE}
  * @verifies SD-REQ-010
@@ -352,22 +364,22 @@ ZTEST(safe_data, test_stale_tag_recovers)
  */
 ZTEST(safe_data, test_double_fault_unrecoverable)
 {
-	/* The shadow field only exists when redundancy is compiled in, so this
-	 * test body must be guarded at compile time (a runtime skip would still
-	 * try to compile the sp._shadow reference).
+	/* The shadow field exists only in builds with redundancy. Thus a
+	 * compile-time guard must enclose this test body. With a runtime skip,
+	 * the compiler still compiles the sp._shadow reference.
 	 */
 #if CONFIG_SAFE_DATA_REDUNDANT
 	reset_to(9, 9, 9);
 
-	/* Corrupt the payload AND the shadow inconsistently: neither copy can
-	 * vouch for the other, so the fault is unrecoverable.
+	/* Corrupt the payload AND the shadow copy inconsistently. Then the API
+	 * cannot trust either copy, and the fault is unrecoverable.
 	 */
 	sp.payload.a = 0x11111111u;
 	sp._shadow[0] ^= 0xAAu;
 	zassert_equal(SAFE_VERIFY(&sp), -EILSEQ,
 		      "a double fault must be reported as unrecoverable");
 #else
-	ztest_test_skip(); /* the double-fault path only exists with a shadow */
+	ztest_test_skip(); /* the double-fault path needs a shadow copy */
 #endif
 }
 
@@ -379,13 +391,13 @@ static int mut_noop(void *payload, void *user)
 }
 
 /**
- * @brief NULL and zero-size arguments are rejected
+ * @brief The API rejects NULL and zero-size arguments
  *
- * Every API entry point rejects missing required pointers and zero-length
- * payloads with -EINVAL (a NULL lock is legal: locking is optional). Each
- * entry point is called once per required pointer and once with a zero
- * length; the locked entry points are also called with a NULL lock and valid
- * arguments, which must succeed.
+ * Every API entry point returns -EINVAL for a missing required pointer or a
+ * zero-length payload. A NULL lock is legal, because locking is optional. The
+ * test calls each entry point once for each required pointer and once with a
+ * zero length. The test also calls the locked entry points with a NULL lock
+ * and valid arguments. These calls must succeed.
  *
  * @testid{TC_SAFE_DATA_NULL_ARGS}
  * @verifies SD-REQ-002
@@ -399,7 +411,7 @@ ZTEST(safe_data, test_null_args)
 	uint8_t out[4] = {0};
 	const size_t n = sizeof(buf);
 
-	/* init: payload and crc required, len > 0; a NULL lock is accepted. */
+	/* init: payload and crc required, len > 0. init accepts a NULL lock. */
 	zassert_equal(safe_data_init(NULL, NULL, n, &crc, NULL), -EINVAL);
 	zassert_equal(safe_data_init(NULL, buf, n, NULL, NULL), -EINVAL);
 	zassert_equal(safe_data_init(NULL, buf, 0, &crc, NULL), -EINVAL);
@@ -458,9 +470,10 @@ ZTEST(safe_data, test_null_args)
 }
 
 #if !defined(CONFIG_SAFE_DATA_ALLOW_UNCHECKED_COMMIT)
-/* The header has no prototype here. A weak reference resolves to NULL when
- * the image links no definition, so the test can show that the function is
- * not part of the build without a use that fails to compile.
+/* In this configuration, the header has no prototype. If the image links no
+ * definition, a weak reference resolves to NULL. Thus the test can show that
+ * the function is not part of the build. The test does not need a use that
+ * fails to compile.
  */
 extern int safe_data_commit(struct k_mutex *lock, void *payload, size_t len,
 			    uint32_t *crc, void *shadow) __attribute__((weak));
@@ -470,10 +483,10 @@ extern int safe_data_commit(struct k_mutex *lock, void *payload, size_t len,
  * @brief Optional API surface matches the configuration
  *
  * SAFE_COMMIT and safe_data_commit() exist only with
- * CONFIG_SAFE_DATA_ALLOW_UNCHECKED_COMMIT, and SAFE_SECTION only with
- * CONFIG_SAFE_DATA_GNU_EXTENSIONS. Where an option is disabled, the macro is
- * not defined and the image links no safe_data_commit(), so a use fails at
- * build time. At the Strict level both are absent.
+ * CONFIG_SAFE_DATA_ALLOW_UNCHECKED_COMMIT. SAFE_SECTION exists only with
+ * CONFIG_SAFE_DATA_GNU_EXTENSIONS. If a Kconfig option is disabled, its macro
+ * is not defined and the image links no safe_data_commit(). Thus a use fails
+ * at build time. At the Strict level, both are absent.
  *
  * @testid{TC_SAFE_DATA_REDUCED_API_SURFACE}
  * @verifies SD-REQ-020
@@ -511,11 +524,11 @@ ZTEST(safe_data, test_reduced_api_surface)
 }
 
 /* ----------------------------------------------------------------------- *
- * Concurrency: two threads share one container. The mutex inside the
- * container must serialise the producer's read-modify-write against the
- * consumer's reads, so the consumer never observes a torn (internally
- * inconsistent) snapshot. The producer deliberately writes the dependent
- * fields one at a time with yields between them to widen the race window.
+ * Concurrency: two threads share one container. The container lock must
+ * serialize the read-modify-write of the producer against the reads of the
+ * consumer. Thus the consumer never sees a torn (internally inconsistent)
+ * snapshot. The producer writes the dependent fields one at a time on
+ * purpose. It yields between the writes to make the race window wider.
  * ----------------------------------------------------------------------- */
 struct cc_payload {
 	uint32_t seq;
@@ -540,7 +553,7 @@ static int cc_advance(void *payload, void *user)
 	ARG_UNUSED(user);
 
 	s->a = n;
-	k_yield(); /* momentarily inconsistent - but under the lock */
+	k_yield(); /* inconsistent for a short time, but the lock is held */
 	s->b = n * 3U;
 	k_yield();
 	s->sum = s->a + s->b;
@@ -580,11 +593,11 @@ static void cc_consumer(void *a, void *b, void *c)
 }
 
 /**
- * @brief Concurrent access never yields torn snapshots
+ * @brief Concurrent access never gives a torn snapshot
  *
- * A producer mutating dependent fields under SAFE_UPDATE and a consumer using
- * SAFE_READ run concurrently for many iterations; the consumer never observes
- * a snapshot violating the payload invariant.
+ * A producer changes dependent fields with SAFE_UPDATE. At the same time, a
+ * consumer reads with SAFE_READ. Both threads run for many iterations. The
+ * consumer never sees a snapshot that violates the payload invariant.
  *
  * @testid{TC_SAFE_DATA_CONCURRENT_ACCESS_IS_SERIALISED}
  * @verifies SD-REQ-016
@@ -622,8 +635,8 @@ ZTEST(safe_data, test_concurrent_access_is_serialised)
 /**
  * @brief Self-test reports a healthy mechanism
  *
- * safe_data_selftest() passes on a healthy system: CRC known-answer test plus
- * a seal/corrupt/detect(/recover) round trip on a scratch container.
+ * On a healthy system, safe_data_selftest() passes. It runs a CRC known-answer
+ * test and a seal/corrupt/detect(/recover) round trip on a scratch container.
  *
  * @testid{TC_SAFE_DATA_SELFTEST}
  * @verifies SD-REQ-017
@@ -642,8 +655,8 @@ ZTEST(safe_data, test_selftest)
 /**
  * @brief Statistics count every integrity event
  *
- * Recovered-payload, recovered-tag and unrecoverable detections each increment
- * their dedicated counter exactly once per detection.
+ * Each recovered-payload, recovered-tag, and unrecoverable detection
+ * increments its own counter exactly once.
  *
  * @testid{TC_SAFE_DATA_STATS_COUNT_EVENTS}
  * @verifies SD-REQ-012
@@ -660,20 +673,24 @@ ZTEST(safe_data, test_stats_count_events)
 	reset_to(1, 2, 3);
 
 	if (IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT)) {
-		/* Corrupt payload -> locked read repairs from the shadow. */
+		/* Corrupt the payload. The locked read repairs it from the
+		 * shadow copy.
+		 */
 		sp.payload.a = 99;
 		zassert_ok(SAFE_READ(&sp, &out));
 		zassert_ok(safe_data_stats_get(&st));
 		zassert_equal(st.recovered_payload, 1);
 
-		/* Corrupt only the stored tag -> recovered by resealing. */
+		/* Corrupt only the stored tag. The locked read reseals it to
+		 * recover.
+		 */
 		sp._crc ^= 0xFFu;
 		zassert_ok(SAFE_READ(&sp, &out));
 		zassert_ok(safe_data_stats_get(&st));
 		zassert_equal(st.recovered_tag, 1);
 	}
 
-	/* Unrecoverable corruption must be counted too. */
+	/* The statistics must also count unrecoverable corruption. */
 #if CONFIG_SAFE_DATA_REDUNDANT
 	sp.payload.a ^= 0x1111u;
 	sp._shadow[0] ^= 0xAAu;
@@ -708,10 +725,10 @@ static void fault_event_cb_other(const struct safe_data_fault_info *info)
 /**
  * @brief Registered handler receives all event kinds
  *
- * safe_data_fault_handler_register() accepts one callback (second registration
- * is rejected with -EALREADY, re-registration is idempotent) and the callback
- * receives recovery events as well as unrecoverable faults with a populated
- * event descriptor.
+ * safe_data_fault_handler_register() accepts one callback. It rejects a second
+ * registration with -EALREADY. A new registration of the same callback is
+ * idempotent. The callback receives recovery events and unrecoverable faults
+ * with a populated event descriptor.
  *
  * @testid{TC_SAFE_DATA_FAULT_HANDLER_EVENTS}
  * @verifies SD-REQ-013
@@ -764,11 +781,11 @@ static int mut_positive(void *payload, void *user)
 }
 
 /**
- * @brief Positive mutator return is clamped and aborted
+ * @brief SAFE_UPDATE clamps and aborts a positive mutator return
  *
- * A mutator returning a positive value violates the contract: SAFE_UPDATE
- * returns -EINVAL, the transaction aborts (rollback with shadow), and the
- * violation is counted.
+ * A positive return value from a mutator violates the contract. SAFE_UPDATE
+ * then returns -EINVAL and aborts the transaction (rollback with the shadow
+ * copy). The statistics count the violation.
  *
  * @testid{TC_SAFE_DATA_UPDATE_CLAMPS_POSITIVE_MUTATOR_RETURN}
  * @verifies SD-REQ-008
@@ -801,10 +818,11 @@ ZTEST(safe_data, test_update_clamps_positive_mutator_return)
 }
 
 /**
- * @brief Write observes corruption before overwriting
+ * @brief Write counts the corruption that it overwrites
  *
- * With CONFIG_SAFE_DATA_WRITE_CHECKS_OLD a write over corrupted contents still
- * succeeds, but the destroyed evidence is counted in the statistics first.
+ * With CONFIG_SAFE_DATA_WRITE_CHECKS_OLD, a write over a corrupted payload
+ * still succeeds. But first, the statistics count the evidence that the write
+ * destroys.
  *
  * @testid{TC_SAFE_DATA_WRITE_OBSERVES_OVERWRITTEN_CORRUPTION}
  * @verifies SD-REQ-018
@@ -821,8 +839,8 @@ ZTEST(safe_data, test_write_observes_overwritten_corruption)
 	reset_to(100, 200, 30);
 	safe_data_stats_reset();
 
-	/* Corrupt the old contents, then overwrite: the write must succeed
-	 * but the destroyed evidence must be counted.
+	/* Corrupt the old payload, then overwrite it. The write must succeed,
+	 * but the statistics must count the destroyed evidence.
 	 */
 	sp.payload.a = 0xBADF00D;
 	zassert_ok(SAFE_WRITE(&sp, &v));
@@ -857,10 +875,11 @@ static void holder_fn(void *a, void *b, void *c)
 /**
  * @brief Blocked access fails within the lock bound
  *
- * While another thread holds the container lock, every locked operation
- * (read, write, update, and commit and SAFE_SECTION where configured) fails
- * with -ETIMEDOUT within CONFIG_SAFE_DATA_LOCK_TIMEOUT_MS and each timeout is
- * counted; the container is usable again after the holder releases.
+ * While another thread holds the container lock, every locked operation fails
+ * with -ETIMEDOUT within CONFIG_SAFE_DATA_LOCK_TIMEOUT_MS. The locked
+ * operations are read, write, update, and also commit and SAFE_SECTION where
+ * the configuration includes them. The statistics count each timeout. After
+ * the holder releases the lock, the container is usable again.
  *
  * @testid{TC_SAFE_DATA_LOCK_TIMEOUT_IS_BOUNDED_AND_REPORTED}
  * @verifies SD-REQ-014
@@ -888,8 +907,8 @@ ZTEST(safe_data, test_lock_timeout_is_bounded_and_reported)
 	k_thread_create(&holder_thread, holder_stack,
 			K_THREAD_STACK_SIZEOF(holder_stack), holder_fn,
 			NULL, NULL, NULL, 5, 0, K_NO_WAIT);
-	/* Let the holder take the container lock. It keeps the lock for ten
-	 * bounds; the blocked operations below use one bound each.
+	/* Let the holder take the container lock. The holder holds the lock
+	 * for ten bounds. Each blocked operation below uses one bound.
 	 */
 	k_sleep(K_MSEC(CONFIG_SAFE_DATA_LOCK_TIMEOUT_MS));
 

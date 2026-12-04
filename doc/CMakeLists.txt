@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Safe Data API documentation, built by the zdocs engine. Every document is
-# declared once in documents.yaml; this file only sets the project facts the
-# engine needs and hands the registry to it.
+# declared once in documents.yaml. This file only sets the project facts that
+# the engine needs, and gives the registry to the engine.
 #
 #   cmake -S safety-toolbox/doc -B build/doc
 #   cmake --build build/doc            # all documents, then doc-check
@@ -12,8 +12,9 @@ cmake_minimum_required(VERSION 3.20.0)
 project(safe-data-doc LANGUAGES)
 
 # zdocs is a Zephyr module: find_package sets ZEPHYR_ZDOCS_MODULE_DIR. The
-# second hint is where west.yml puts Zephyr (<topdir>/zephyr, next to this
-# repository), so the build needs neither ZEPHYR_BASE nor `west zephyr-export`.
+# second hint is the location where west.yml puts Zephyr (<topdir>/zephyr, next
+# to this repository). As a result, the build needs neither ZEPHYR_BASE nor
+# `west zephyr-export`.
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE} ${CMAKE_CURRENT_LIST_DIR}/../../zephyr COMPONENTS doc)
 
 if(NOT DEFINED ZEPHYR_ZDOCS_MODULE_DIR)
@@ -46,8 +47,9 @@ set(ZDOCS_WEST_TOPDIR ${WEST_TOPDIR})
 set(ZDOCS_DOXYGEN_INC_ROOTS ${SAFE_DATA_BASE}/include)
 set(ZDOCS_NEEDS_CONFIG ${CMAKE_CURRENT_LIST_DIR}/needs_config.toml)
 
-# The twister run the test report is generated from. The default matches the
-# README's `west twister ... -O twister-out` run from the workspace root.
+# The twister run that the test report is generated from. The default matches
+# the `west twister ... -O twister-out` command of the README, run from the
+# workspace root.
 set(ZDOCS_TWISTER_OUT ${WEST_TOPDIR}/twister-out CACHE PATH "twister output directory")
 
 list(APPEND CMAKE_MODULE_PATH ${ZEPHYR_ZDOCS_MODULE_DIR}/cmake)
@@ -55,9 +57,10 @@ include(zdocs)
 
 set(DOC_REGISTRY ${CMAKE_CURRENT_LIST_DIR}/documents.yaml)
 
-# The test report is built from a twister run. OFF leaves it out: the build
-# uses a copy of the registry without it, so no peer links to it. The CI
-# workflow sets OFF; local builds keep the full set.
+# The test report is built from a twister run. OFF removes the test report
+# from the build. The build then uses a copy of the registry without the test
+# report, so no peer links to it. The CI workflow sets OFF. Local builds keep
+# the full set.
 option(SAFE_DATA_DOC_TEST_REPORT "Build the test report (needs a twister run)" ON)
 if(NOT SAFE_DATA_DOC_TEST_REPORT)
   set(_registry_without ${CMAKE_CURRENT_LIST_DIR}/scripts/registry_without.py)
