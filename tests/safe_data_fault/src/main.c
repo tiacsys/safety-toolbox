@@ -5,7 +5,8 @@
  * Fault-reaction and misuse tests for the Safe Data API. Each scenario in
  * testcase.yaml selects one CONFIG_SAFE_DATA_FAULT_* reaction. These tests
  * cause an unrecoverable fault (a kernel panic in one scenario) or an
- * ISR-context call on purpose, so they live outside the main test suite.
+ * ISR-context call on purpose. For this reason, they are not part of the main
+ * test suite.
  */
 
 #include <zephyr/ztest.h>
@@ -33,15 +34,23 @@ static void seal(uint32_t a, uint32_t b)
 }
 
 /* ----------------------------------------------------------------------- *
- * Assertion recorder. CONFIG_ASSERT_TEST lets the post action return, so a
- * test can see which assertion fired first and in which context. Any other
- * test checks that no assertion fired at all.
+ * Assertion recorder. CONFIG_ASSERT_TEST lets the post action return. Thus a
+ * test can see which assertion fired first and in which context. All other
+ * tests verify that no assertion fired.
  * ----------------------------------------------------------------------- */
 static volatile int assert_count;
 static const char *volatile assert_file;
 static volatile bool assert_in_isr;
 
-#ifdef CONFIG_ASSERT_NO_FILE_INFO
+#if __has_include(<zephyr/sys/zassert.h>)
+/* Zephyr >= 4.5: ZASSERT replaced assert_post_action() with
+ * zassert_post_action(). The signature of zassert_post_action() does not
+ * depend on CONFIG_ASSERT_NO_FILE_INFO.
+ */
+void zassert_post_action(const char *file, unsigned int line)
+{
+	ARG_UNUSED(line);
+#elif defined(CONFIG_ASSERT_NO_FILE_INFO)
 void assert_post_action(void)
 {
 	const char *file = NULL;
@@ -57,8 +66,8 @@ void assert_post_action(const char *file, unsigned int line)
 }
 
 /* ----------------------------------------------------------------------- *
- * Reaction HANDLER: this strong definition replaces the library's weak
- * safe_data_fault_handler().
+ * Reaction HANDLER: this strong definition replaces the weak
+ * safe_data_fault_handler() of the library.
  * ----------------------------------------------------------------------- */
 static atomic_t handler_calls;
 static const void *volatile handler_payload;
@@ -84,7 +93,7 @@ static void fault_cb(const struct safe_data_fault_info *info)
 
 /* ----------------------------------------------------------------------- *
  * Reaction PANIC: the fault happens in a helper thread. The ztest fatal
- * hook accepts one expected panic from that thread; the kernel then aborts
+ * hook accepts one expected panic from that thread. The kernel then aborts
  * the thread, and the test thread joins it.
  * ----------------------------------------------------------------------- */
 #if defined(CONFIG_SAFE_DATA_FAULT_PANIC)
@@ -107,7 +116,7 @@ static void fault_fn(void *a, void *b, void *c)
 
 	ztest_set_fault_valid(true);
 	(void)SAFE_VERIFY(&sp);
-	/* Not reached when the reaction panics. */
+	/* If the reaction panics, the thread does not get to this line. */
 	returned_after_fault = true;
 	ztest_set_fault_valid(false);
 }
@@ -117,10 +126,10 @@ static void fault_fn(void *a, void *b, void *c)
  * @brief Unrecoverable fault gets the configured reaction
  *
  * An unrecoverable corruption (no shadow copy) gets the reaction that
- * CONFIG_SAFE_DATA_FAULT_* selects: RETURN gives -EILSEQ and calls no
- * handler; HANDLER calls safe_data_fault_handler() with the affected payload
- * and then gives -EILSEQ, and a registered callback takes precedence over
- * that handler; PANIC halts the faulting thread with a kernel panic, and the
+ * CONFIG_SAFE_DATA_FAULT_* selects. RETURN gives -EILSEQ and calls no
+ * handler. HANDLER calls safe_data_fault_handler() with the affected payload
+ * and then gives -EILSEQ. A registered callback takes precedence over that
+ * handler. PANIC stops the faulting thread with a kernel panic, and the
  * faulting call does not return.
  *
  * @testid{TC_SAFE_DATA_FAULT_REACTION}
@@ -136,7 +145,7 @@ ZTEST(safe_data_fault, test_fault_reaction)
 	assert_count = 0;
 
 	seal(1, 2);
-	sp.payload.a ^= 0x5A5A5A5Au; /* corrupt behind the API's back */
+	sp.payload.a ^= 0x5A5A5A5Au; /* corrupt directly, not through the API */
 
 #if defined(CONFIG_SAFE_DATA_FAULT_PANIC)
 	panic_caught = false;
@@ -185,12 +194,12 @@ static void isr_read(const void *arg)
 }
 
 /**
- * @brief Locking call from an ISR is caught by an assertion
+ * @brief An assertion catches a locking call from an ISR
  *
  * A locked operation (SAFE_READ) runs in ISR context through irq_offload().
  * With CONFIG_ASSERT enabled, the first assertion that fires is the ISR
- * check in the Safe Data API header, not a kernel assertion further
- * down. The same call from thread context fires no assertion.
+ * check in the Safe Data API header. It is not a kernel assertion at a lower
+ * level. The same call from thread context fires no assertion.
  *
  * @testid{TC_SAFE_DATA_LOCK_FROM_ISR_ASSERTS}
  * @verifies SD-REQ-015

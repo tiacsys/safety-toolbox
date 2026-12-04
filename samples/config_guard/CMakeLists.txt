@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# Pull in the safe_data library as an out-of-tree Zephyr module.
+# Add the safe_data library as an out-of-tree Zephyr module.
 list(APPEND EXTRA_ZEPHYR_MODULES ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})

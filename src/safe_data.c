@@ -2,9 +2,9 @@
  * Copyright (c) 2026 The safety-toolbox contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Type-erased core for the Safe Data API. All the integrity logic (CRC choice,
- * redundancy/recovery, fault reaction) lives here in exactly one place so it can
- * be audited once; the typed macros in safe_data.h merely forward to it.
+ * Type-erased core for the Safe Data API. All integrity logic (CRC choice,
+ * redundancy and recovery, fault reaction) is in this one place, so one audit
+ * covers it. The typed macros in safe_data.h only forward to this core.
  */
 
 #include <string.h>
@@ -18,9 +18,10 @@
 
 LOG_MODULE_REGISTER(safe_data, CONFIG_SAFE_DATA_LOG_LEVEL);
 
-/* --- CRC backend selection (default to CRC32-IEEE if Kconfig absent) ------
- * Exposed as a seed + chainable update pair so the tag can also be computed
- * over data that is transformed on the fly (see safe_tag_inverted()).
+/* --- CRC backend selection (CRC32-IEEE by default if Kconfig is absent) ---
+ * Each backend gives a seed and a chainable update function. Thus the code can
+ * also compute the integrity tag (CRC) over data that it transforms on the fly
+ * (see safe_tag_inverted()).
  */
 #if defined(CONFIG_SAFE_DATA_CRC16_CCITT)
 #define SAFE_TAG_SEED 0xFFFFu
@@ -47,8 +48,9 @@ static inline uint32_t safe_tag(const void *p, size_t len)
 	return safe_tag_update(SAFE_TAG_SEED, p, len);
 }
 
-/* Tag of the payload the shadow implies (~shadow), computed chunk-wise so the
- * payload itself is never touched. Lets verification stay read-only.
+/* Tag of the payload that the shadow copy implies (~shadow). The function
+ * computes it in chunks and never touches the payload itself. Thus
+ * verification stays read-only.
  */
 static uint32_t safe_tag_inverted(const void *shadow, size_t len)
 {
@@ -70,7 +72,7 @@ static uint32_t safe_tag_inverted(const void *shadow, size_t len)
 	return c;
 }
 
-/* Does the live payload still match the shadow (payload == ~shadow)? */
+/* Returns true if the live payload still matches the shadow copy (payload == ~shadow). */
 static bool payload_matches_shadow(const void *payload, const void *shadow,
 				   size_t len)
 {
@@ -86,7 +88,7 @@ static bool payload_matches_shadow(const void *payload, const void *shadow,
 	return true;
 }
 
-/* --- Fault/diagnostic event sink (centralised policy) --------------------- */
+/* --- Fault/diagnostic event sink (centralized policy) --------------------- */
 __weak void safe_data_fault_handler(const void *payload, size_t len)
 {
 	LOG_ERR("integrity fault: payload %p, %zu bytes", payload, len);
@@ -152,18 +154,20 @@ void safe_data_stats_reset(void)
 }
 #endif /* CONFIG_SAFE_DATA_STATS */
 
-/* Set during the self-test so its deliberate corruption neither pollutes the
- * statistics nor triggers the configured fault reaction. Only written by
- * safe_data_selftest(), which is meant to run from boot/diagnostic context.
+/* The self-test sets this flag. Thus its deliberate corruption does not change
+ * the statistics and does not trigger the configured fault reaction. Only
+ * safe_data_selftest() writes this flag. That function is intended to run in a
+ * boot or diagnostic context.
  */
 static volatile bool event_mute;
 
-/* Every integrity event funnels through here: statistics, the registered
- * callback (all kinds), and the configured control-flow reaction
- * (unrecoverable faults only).
+/* All integrity events go through this function. It updates the statistics,
+ * calls the registered callback (all kinds), and starts the configured
+ * control-flow reaction (unrecoverable faults only).
  *
- * NOTE: may run while the affected container's lock is held - the callback
- * contract (see safe_data_fault_cb_t) forbids blocking or touching containers.
+ * NOTE: This function can run while the lock of the affected container is
+ * held. Thus the callback contract (see safe_data_fault_cb_t) forbids blocking
+ * and access to containers.
  */
 static void safe_event(enum safe_data_fault_kind kind, const void *payload,
 		       size_t len)
@@ -194,11 +198,11 @@ static void safe_event(enum safe_data_fault_kind kind, const void *payload,
 			   fault_cb == NULL) {
 			safe_data_fault_handler(payload, len);
 		}
-		/* CONFIG_SAFE_DATA_FAULT_RETURN: caller inspects the code. */
+		/* CONFIG_SAFE_DATA_FAULT_RETURN: the caller examines the return code. */
 	}
 }
 
-/* Lock-timeout reporting hook for the SAFE_SECTION macro. */
+/* Reports a lock timeout for the SAFE_SECTION macro. */
 void z_safe_data_lock_failed(void)
 {
 	safe_event(SAFE_DATA_FAULT_KIND_LOCK_TIMEOUT, NULL, 0);
@@ -236,8 +240,9 @@ int safe_data_init(struct k_mutex *lock, void *payload, size_t len,
 	return 0;
 }
 
-/* Pure diagnosis with no side effects at all (no events, no logging). The
- * public entry points wrap this and report exactly one event per detection.
+/* Pure diagnosis with no side effects (no events, no logging). The public
+ * entry points call this function and report exactly one event for each
+ * detection.
  */
 static int verify_quiet(const void *payload, size_t len, uint32_t crc,
 			const void *shadow)
@@ -250,21 +255,22 @@ static int verify_quiet(const void *payload, size_t len, uint32_t crc,
 		return 0; /* primary copy intact */
 	}
 
-	/* Primary CRC mismatch - is the fault recoverable from the shadow copy?
-	 * The actual in-place repair happens in safe_data_verify_repair(),
-	 * under the container lock.
+	/* The tag of the primary copy does not match. The code now finds out if
+	 * the shadow copy can recover the corruption. safe_data_verify_repair()
+	 * does the actual repair in place, under the container lock.
 	 */
 	if (IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT) && shadow != NULL) {
 		if (payload_matches_shadow(payload, shadow, len)) {
-			/* Payload and shadow are consistent => only the stored
-			 * integrity tag was corrupted. The data itself is fine.
+			/* The payload and the shadow copy agree. Thus only the
+			 * stored tag was corrupted. The data itself is correct.
 			 */
 			return SAFE_DATA_RECOVERED;
 		}
 
-		/* They disagree: does the payload the shadow implies (~shadow)
-		 * match the stored tag? If so, the shadow is the good copy.
-		 * (If not, the data is lost either way.)
+		/* They do not agree. The code compares the tag of the payload
+		 * that the shadow copy implies (~shadow) with the stored tag. If
+		 * they match, the shadow copy is the correct copy. (If not, the
+		 * data is lost in both cases.)
 		 */
 		if (safe_tag_inverted(shadow, len) == crc) {
 			return SAFE_DATA_RECOVERED;
@@ -301,10 +307,10 @@ int safe_data_verify_repair(void *payload, size_t len, uint32_t crc,
 		return ret; /* 0 or -EINVAL */
 	}
 
-	/* Recoverable fault: repair the payload in place. Only reached with
-	 * redundancy enabled and a shadow present (verify_quiet cannot return
-	 * SAFE_DATA_RECOVERED otherwise). The caller reseals the stored tag to
-	 * make the repair durable.
+	/* Recoverable corruption: repair the payload in place. The code gets
+	 * here only if redundancy is enabled and a shadow copy is present. In
+	 * other cases, verify_quiet cannot return SAFE_DATA_RECOVERED. The
+	 * caller reseals the stored tag to make the repair durable.
 	 */
 	if (payload_matches_shadow(payload, shadow, len)) {
 		LOG_WRN("integrity tag stale; data consistent, will reseal");
@@ -366,9 +372,9 @@ int safe_data_write(struct k_mutex *lock, void *payload, size_t len,
 		return ret;
 	}
 
-	/* Observe-only pre-check: overwriting destroys the evidence of any
-	 * pre-existing corruption, so report it first. Does not change the
-	 * outcome of the write.
+	/* Observe-only verification before the write. The write destroys the
+	 * evidence of earlier corruption, so the code reports it first. This
+	 * report does not change the result of the write.
 	 */
 	if (IS_ENABLED(CONFIG_SAFE_DATA_WRITE_CHECKS_OLD) &&
 	    verify_quiet(payload, len, *crc, shadow) != 0) {
@@ -401,7 +407,7 @@ int safe_data_update(struct k_mutex *lock, void *payload, size_t len,
 
 	ret = safe_data_verify_repair(payload, len, *crc, shadow);
 	if (ret == SAFE_DATA_RECOVERED) {
-		/* Pre-check repaired the data in place; make it durable. */
+		/* The verification repaired the payload in place. Make it durable. */
 		z_safe_data_seal(payload, len, crc, shadow);
 		ret = 0;
 	}
@@ -411,8 +417,9 @@ int safe_data_update(struct k_mutex *lock, void *payload, size_t len,
 
 		if (mret > 0) {
 			/* Contract violation: only 0 (commit) or a negative
-			 * errno (abort) are legal. Treat as an abort so a
-			 * confused mutator can never commit by accident.
+			 * errno (abort) is legal. The code treats this value as
+			 * an abort, so a confused mutator can never commit by
+			 * accident.
 			 */
 			LOG_WRN("mutator returned %d; clamped to -EINVAL", mret);
 			safe_event(SAFE_DATA_FAULT_KIND_MUTATOR_CLAMPED,
@@ -421,16 +428,17 @@ int safe_data_update(struct k_mutex *lock, void *payload, size_t len,
 		}
 
 		if (mret == 0) {
-			/* Commit: reseal tag (and refresh shadow). */
+			/* Commit: reseal the tag (and refresh the shadow copy). */
 			z_safe_data_seal(payload, len, crc, shadow);
 		} else {
-			/* Abort: roll back any partial writes from the shadow
-			 * copy so the container is never left inconsistent. The
+			/* Abort: roll back all partial writes from the shadow
+			 * copy, so that the container is never inconsistent. The
 			 * stored tag already matches the rolled-back payload.
 			 *
-			 * Without a shadow copy there is no rollback buffer; the
-			 * contract is then that a mutator must validate up front
-			 * and not modify the payload before returning an error.
+			 * Without a shadow copy, there is no rollback buffer. In
+			 * that case, the contract is that a mutator must verify
+			 * first. It must not modify the payload before it
+			 * returns an error.
 			 */
 			if (IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT) &&
 			    shadow != NULL) {
@@ -475,9 +483,11 @@ int safe_data_commit(struct k_mutex *lock, void *payload, size_t len,
 /* --- Self-test of the integrity mechanism itself (B7) ---------------------- */
 #if defined(CONFIG_SAFE_DATA_SELFTEST)
 
-/* Known-answer for the standard "123456789" check input, per backend, against
- * the exact Zephyr implementation (crc8_ccitt: poly 0x07 MSB-first, seed 0xFF;
- * crc16_ccitt: reflected poly 0x8408, seed 0xFFFF; crc32_ieee: reflected).
+/* Known answer for the standard "123456789" check input, for each backend.
+ * The values are for the exact Zephyr implementation:
+ * - crc8_ccitt: poly 0x07 MSB-first, seed 0xFF.
+ * - crc16_ccitt: reflected poly 0x8408, seed 0xFFFF.
+ * - crc32_ieee: reflected.
  */
 #if defined(CONFIG_SAFE_DATA_CRC16_CCITT)
 #define SAFE_DATA_KAT_EXPECTED 0x6F91u
@@ -496,19 +506,19 @@ int safe_data_selftest(void)
 	uint32_t crc = 0;
 	int ret = 0;
 
-	/* The deliberate corruption below must not pollute the statistics or
-	 * trigger the configured fault reaction.
+	/* The deliberate corruption in this test must not change the statistics
+	 * or trigger the configured fault reaction.
 	 */
 	event_mute = true;
 
-	/* 1. Known-answer test: a broken CRC backend (e.g. corrupted lookup
-	 * table) is the one fault everything else cannot detect.
+	/* 1. Known-answer test: only this test can detect a defective CRC
+	 * backend (for example, a corrupted lookup table).
 	 */
 	if (safe_tag(kat, sizeof(kat)) != SAFE_DATA_KAT_EXPECTED) {
 		ret = -EFAULT;
 	}
 
-	/* 2. Seal + verify round trip on a scratch container. */
+	/* 2. Seal and verify round trip on a scratch container. */
 	if (ret == 0) {
 		z_safe_data_seal(buf, sizeof(buf), &crc, sh);
 		if (verify_quiet(buf, sizeof(buf), crc, sh) != 0) {
@@ -524,8 +534,9 @@ int safe_data_selftest(void)
 		}
 	}
 
-	/* 4. Recovery (redundant only): the repair path must restore the
-	 * corrupted payload from the shadow and verify clean again.
+	/* 4. Recovery (only with redundancy): the repair path must restore the
+	 * corrupted payload from the shadow copy. Then the payload must pass
+	 * verification again.
 	 */
 	if (ret == 0 && IS_ENABLED(CONFIG_SAFE_DATA_REDUNDANT)) {
 		if (safe_data_verify_repair(buf, sizeof(buf), crc, sh) !=
@@ -557,8 +568,8 @@ static int safe_data_boot_selftest(void)
 {
 	boot_selftest_result = safe_data_selftest();
 	if (boot_selftest_result != 0) {
-		/* A broken integrity mechanism means no protected data can be
-		 * trusted: that is unconditionally unrecoverable.
+		/* If the integrity mechanism is defective, no protected data is
+		 * trustworthy. This condition is always unrecoverable.
 		 */
 		k_panic();
 	}

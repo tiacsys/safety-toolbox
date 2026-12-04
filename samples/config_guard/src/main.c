@@ -2,13 +2,13 @@
  * Copyright (c) 2026 The safety-toolbox contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * config_guard - the original "system_config" demo, done safely.
+ * config_guard - the original "system_config" demo, with safe access.
  *
- * Shows the copy-in / copy-out style: callers never touch the protected
- * storage directly. SAFE_READ hands back a validated copy; SAFE_WRITE installs
- * a new value and reseals the integrity tag atomically. A simulated RAM
- * corruption is then caught and handled as an error (no panic), which is the
- * behaviour a safety application usually wants.
+ * This sample shows the copy-in / copy-out style: callers never touch the
+ * protected storage directly. SAFE_READ gives back a verified copy. SAFE_WRITE
+ * installs a new value and reseals the integrity tag (CRC) atomically. Then
+ * the sample simulates a RAM corruption. The application gets an error (no
+ * panic) and handles it. A safety application usually wants this behavior.
  */
 
 #include <zephyr/kernel.h>
@@ -23,7 +23,7 @@ struct system_config {
 	bool fan_enabled;
 };
 
-/* Define the protected container type and instantiate it. */
+/* Define the protected container type and make an instance of it. */
 SAFE_CONTAINER_DEFINE(safe_config, struct system_config);
 static struct safe_config cfg;
 
@@ -32,7 +32,7 @@ static int apply_temperature(int new_temp)
 	struct system_config local;
 	int ret;
 
-	/* Read a validated snapshot. */
+	/* Read a verified snapshot. */
 	ret = SAFE_READ(&cfg, &local);
 	if (ret < 0) {
 		LOG_ERR("config read failed: %d", ret);
@@ -40,14 +40,14 @@ static int apply_temperature(int new_temp)
 	}
 	LOG_INF("current safe temperature: %d", local.temperature);
 
-	/* Apply business logic on the local copy. */
+	/* Apply the business logic to the local copy. */
 	local.temperature = new_temp;
 	local.fan_enabled = (new_temp > 85);
 	if (local.fan_enabled) {
 		LOG_WRN("temperature high (%d) -> fan enabled", new_temp);
 	}
 
-	/* Install + reseal atomically. */
+	/* Install and reseal atomically. */
 	ret = SAFE_WRITE(&cfg, &local);
 	if (ret < 0) {
 		LOG_ERR("config write failed: %d", ret);
@@ -70,7 +70,7 @@ int main(void)
 	(void)apply_temperature(90);
 
 	LOG_INF("--- simulating RAM corruption ---");
-	/* Forcibly poke the protected storage WITHOUT going through the API. */
+	/* Write the protected storage directly, NOT through the API. */
 	cfg.payload.temperature = 999;
 
 	int ret = apply_temperature(40);
