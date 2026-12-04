@@ -105,9 +105,9 @@ SAFE_SECTION(&cfg, p) {        /* p is a struct system_config * */
 }                              /* tag resealed, lock released here */
 ```
 
-> CAUTION: Do not use `return`, `break` or `goto` to leave a `SAFE_SECTION`
-> block. These statements skip the reseal and the unlock. `continue` leaves
-> the block correctly.
+> CAUTION: Do not use `return` or `goto` to leave a `SAFE_SECTION` block.
+> These statements skip the reseal and the unlock. `break` and `continue`
+> leave the block correctly.
 
 ### Two threads that share a container
 
