@@ -33,6 +33,19 @@ tests:
     extra_configs:
       - CONFIG_SAFE_DATA_LOCK_TIMEOUT_MS=20
 
+  # Kernel error checks as assertions: a kernel API call that returns an error
+  # in other builds (for example an unlock of a mutex that is not held) stops
+  # the test with an assertion. The default build ignores such errors.
+  safe_data.api.runtime_checks:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    tags:
+      - safe_data
+    extra_configs:
+      - CONFIG_ASSERT=y
+      - CONFIG_ASSERT_ON_ERRORS=y
+
   # Strict integrity-level preset: self-test at boot, verify-before-write,
   # reduced API surface (no SAFE_COMMIT, no SAFE_SECTION/GNU extensions).
   safe_data.api.strict:
