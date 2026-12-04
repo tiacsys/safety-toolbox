@@ -27,7 +27,7 @@ manifest:
     # extension commands (build, twister, ...), so they are named here.
     - name: zephyr
       remote: zephyrproject
-      revision: v4.4.1
+      revision: v4.5.0
       west-commands: scripts/west-commands.yml
 
     # The documentation engine (a Zephyr module), public on GitHub. Pinned to a

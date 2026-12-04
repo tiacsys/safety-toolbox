@@ -41,7 +41,15 @@ static volatile int assert_count;
 static const char *volatile assert_file;
 static volatile bool assert_in_isr;
 
-#ifdef CONFIG_ASSERT_NO_FILE_INFO
+#if __has_include(<zephyr/sys/zassert.h>)
+/* Zephyr >= 4.5: ZASSERT replaced assert_post_action() with
+ * zassert_post_action(). Its signature does not depend on
+ * CONFIG_ASSERT_NO_FILE_INFO.
+ */
+void zassert_post_action(const char *file, unsigned int line)
+{
+	ARG_UNUSED(line);
+#elif defined(CONFIG_ASSERT_NO_FILE_INFO)
 void assert_post_action(void)
 {
 	const char *file = NULL;
