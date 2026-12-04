@@ -198,9 +198,10 @@ build/producer_consumer/zephyr/zephyr.exe    # Ctrl-C to stop (idles after main)
 
 ## Tests
 
-There are two test applications and seven twister scenarios. `tests/safe_data`
-runs in four scenarios (default, detection-only without the shadow copy,
-bounded locking, and the STRICT preset). `tests/safe_data_fault` runs in three
+There are two test applications and eight twister scenarios. `tests/safe_data`
+runs in five scenarios (default, detection-only without the shadow copy,
+bounded locking, kernel error checks as assertions, and the STRICT preset).
+`tests/safe_data_fault` runs in three
 scenarios, one for each reaction to an unrecoverable fault (return, handler,
 panic):
 

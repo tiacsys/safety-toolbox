@@ -204,6 +204,64 @@ ZTEST(safe_data, test_section_scope)
 }
 
 /**
+ * @brief SAFE_SECTION releases the container lock exactly once
+ *
+ * The test takes the container lock before each section. The container lock
+ * is a recursive mutex, so the section can take it again. The section must
+ * release the lock exactly once: at the normal exit from the block, and at an
+ * exit with `continue`. After each section, the test thread must still hold
+ * the outer lock, with a lock count of 1. An additional release in the
+ * section also releases the outer lock, and the test detects this.
+ *
+ * @testid{TC_SAFE_DATA_SECTION_UNLOCKS_ONCE}
+ * @verifies SD-REQ-021
+ * @kconfig_depends{CONFIG_SAFE_DATA_GNU_EXTENSIONS}
+ * @kconfig_depends{CONFIG_SAFE_DATA_LOCKING}
+ * @active
+ */
+ZTEST(safe_data, test_section_unlocks_once)
+{
+#if defined(CONFIG_SAFE_DATA_GNU_EXTENSIONS) && defined(CONFIG_SAFE_DATA_LOCKING)
+	struct k_mutex *lock = &sp._lock;
+	struct payload out;
+	bool ran = false;
+
+	reset_to(1, 0, 0);
+	zassert_ok(k_mutex_lock(lock, K_NO_WAIT));
+
+	/* Normal exit from the block. */
+	SAFE_SECTION(&sp, p) {
+		p->a += 1;
+		ran = true;
+	}
+	zassert_true(ran, "the block must run");
+	zassert_equal_ptr(lock->owner, k_current_get(),
+			  "normal exit: the outer lock must still be held");
+	zassert_equal(lock->lock_count, 1,
+		      "normal exit: the section must unlock exactly once");
+
+	/* Exit with continue. */
+	SAFE_SECTION(&sp, p) {
+		p->a += 1;
+		continue;
+	}
+	zassert_equal_ptr(lock->owner, k_current_get(),
+			  "continue: the outer lock must still be held");
+	zassert_equal(lock->lock_count, 1,
+		      "continue: the section must unlock exactly once");
+
+	zassert_ok(k_mutex_unlock(lock));
+	zassert_is_null(lock->owner, "the container lock must be free");
+
+	/* Both sections resealed their changes. */
+	zassert_ok(SAFE_READ(&sp, &out));
+	zassert_equal(out.a, 3);
+#else
+	ztest_test_skip(); /* SAFE_SECTION or locking not configured */
+#endif
+}
+
+/**
  * @brief Verification detects payload corruption and is pure
  *
  * SAFE_VERIFY detects out-of-band corruption of the payload. It does not change

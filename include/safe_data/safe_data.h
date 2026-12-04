@@ -688,21 +688,32 @@ static inline void z_safe_unlock(struct k_mutex *lock)
  * @kconfig_depends{defined(CONFIG_SAFE_DATA_GNU_EXTENSIONS)}
  */
 #if defined(CONFIG_SAFE_DATA_GNU_EXTENSIONS) || defined(__DOXYGEN__)
+/* SAFE_SECTION state after the block ran. The loop step already resealed the
+ * tag and released the lock. The value is positive, so it cannot be equal to a
+ * return value of safe_data_verify_repair() or to -ETIMEDOUT.
+ */
+#define Z_SAFE_SECTION_DONE 1
+
 #define SAFE_SECTION(_c, _pvar)                                                \
 	for (int _sd_st = ((z_safe_lock(_SAFE_LOCK(_c)) == 0)                  \
 			   ? safe_data_verify_repair(&(_c)->payload,           \
 					    sizeof((_c)->payload), (_c)->_crc, \
 					    _SAFE_SHADOW(_c))                  \
 			   : (z_safe_data_lock_failed(), -ETIMEDOUT));         \
-	     /* enter on valid (0) or recovered (-EAGAIN) */                   \
+	     /* The block runs on valid (0) or recovered (-EAGAIN). The        \
+	      * condition releases the lock only after a failed verification.  \
+	      * After a lock timeout, the lock is not held. After the block,   \
+	      * the loop step already released the lock.                       \
+	      */                                                               \
 	     ({ bool _ok = (_sd_st == 0 || _sd_st == SAFE_DATA_RECOVERED);     \
-		if (!_ok && _sd_st != -ETIMEDOUT) {                            \
+		if (!_ok && _sd_st != -ETIMEDOUT &&                            \
+		    _sd_st != Z_SAFE_SECTION_DONE) {                           \
 			z_safe_unlock(_SAFE_LOCK(_c));                         \
 		}                                                              \
 		_ok; });                                                       \
 	     z_safe_data_seal(&(_c)->payload, sizeof((_c)->payload),           \
 			      &(_c)->_crc, _SAFE_SHADOW(_c)),                  \
-	     z_safe_unlock(_SAFE_LOCK(_c)), _sd_st = 1)                        \
+	     z_safe_unlock(_SAFE_LOCK(_c)), _sd_st = Z_SAFE_SECTION_DONE)      \
 		for (__typeof__((_c)->payload) *_pvar = &(_c)->payload;        \
 		     _pvar != NULL; _pvar = NULL)
 #endif /* CONFIG_SAFE_DATA_GNU_EXTENSIONS */
